@@ -5,6 +5,7 @@
 #include <string.h>
 #include "../firmware/src/ranch.h"
 #include "../firmware/src/store.h"
+#include "../firmware/src/drums.h"
 
 static int fails;
 static void check(int ok, const char *what) { printf("ranch: %-70s %s\n", what, ok ? "ok" : "FAIL"); fails += !ok; }
@@ -67,6 +68,51 @@ int main(void)
         rec_cry(&r.m[0], &c2);
         check(m.seed == a.seed && m.family == a.family && m.root == a.root && c2.n == c.n && !memcmp(c2.note, c.note, c.n),
               "a record gives back its seed and its cry");
+    }
+    {   /* a Drummer: summoned from a rhythm, kept with its cry (a fill's taps), found again, not a secret */
+        ranch_t d;
+        summon_t s;
+        monster_seed_t m, back;
+        cry_t dc, c2;
+        static const uint16_t T[6] = {0, 250, 500, 625, 750, 1000};
+        int i0;
+        summon_reset(&s);
+        for (i = 0; i < 6u; i++) summon_add(&s, 67, 2000u + T[i]);
+        summon_read(&s, &m);
+        cry_make_drum(&dc, &s, &m);
+        ranch_clear(&d);
+        check(m.family == FAM_DRUMMER && !ranch_found(&d, FAM_DRUMMER), "a rhythm: a Drummer, the first (none kept before)");
+        i0 = ranch_add(&d, &m, &dc, 1);
+        check(i0 == 0 && ranch_found(&d, FAM_DRUMMER) && !ranch_found(&d, FAM_DRONE), "kept: a Drummer has been found (and nothing else)");
+        {
+            ranch_t t = d;
+            ranch_check(&t);
+            check(!memcmp(&t, &d, sizeof t), "a ranch with a Drummer passes the check");
+        }
+        rec_seed(&d.m[0], &back);
+        rec_cry(&d.m[0], &c2);
+        check(back.seed == m.seed && back.family == FAM_DRUMMER && c2.n == dc.n && !memcmp(c2.note, dc.note, dc.n),
+              "its record gives back its seed and its cry, hit for hit");
+        summon_reset(&s);                       /* the same rhythm on another key, a little faster */
+        for (i = 0; i < 6u; i++) summon_add(&s, 62, 9000u + T[i] * 9u / 10u);
+        summon_read(&s, &back);
+        check(ranch_find(&d, &back) == -1 && back.seed == m.seed, "on another key: the same rhythm, another root, another Drummer");
+        summon_reset(&s);
+        for (i = 0; i < 6u; i++) summon_add(&s, 79, 9000u + T[i] * 9u / 10u);   /* G an octave up: the same one */
+        summon_read(&s, &back);
+        check(ranch_find(&d, &back) == 0, "on G an octave up: the same Drummer again, found");
+        {
+            summon_t h;
+            monster_seed_t dr;
+            cry_t hc;
+            summon_reset(&h); summon_add(&h, 60, 0); summon_release(&h, 60, 2600);
+            summon_read(&h, &dr);
+            cry_make(&hc, &h, &dr);
+            check(dr.family == FAM_DRONE && ranch_add(&d, &dr, &hc, 1) == 1 && d.m[1].cry_n == 3u && ranch_found(&d, FAM_DRONE),
+                  "a Drone from one held note: kept, its cry 3 notes (the check keeps it)");
+            ranch_check(&d);
+            check(d.count == 2u, "... and the ranch passes the check with it");
+        }
     }
     printf(fails ? "ranch: %d FAILED\n" : "ranch: all ok\n", fails);
     return fails != 0;

@@ -34,6 +34,7 @@ static void summon(summon_t *s, monster_seed_t *m, const uint8_t *notes, uint32_
     uint32_t i;
     summon_reset(s);
     for (i = 0; i < n; i++) summon_add(s, notes[i], 1000u + 300u * i);
+    if (n == 1u) summon_release(s, notes[0], 3000u);   /* (one note: held) */
     summon_read(s, m);
 }
 
@@ -102,11 +103,12 @@ static const uint8_t TUNES[FAM_COUNT][16] = {    /* one phrase per family (seed_
     {64, 65, 67, 69, 71, 72, 74, 71, 67, 65, 64},
     {59, 60, 62, 64, 65, 67, 69, 65, 62, 60, 59},
     {60, 67, 62, 69, 64, 71, 66, 61, 68, 63, 70, 65},
-    {60, 60, 60, 60},
+    {60},                                       /* DRONE: one note, held 2 s */
     {64, 60, 61, 62, 63, 64, 65, 67},
     {60, 62, 64, 66, 68, 66},
     {60, 64, 67, 72, 67, 64, 60},
     {60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62, 60, 60},
+    {60, 60, 60, 60},                           /* DRUMMER: one key tapped (its cry is drums.h's; this is the FM's) */
 };
 
 static int in_range(uint32_t v, const uint16_t *lohi) { return v >= lohi[0] && v <= lohi[1]; }
@@ -140,7 +142,10 @@ int main(void)
         check(m.family == fam && c.n >= 3u && c.n <= 5u && f >= 13230u && f < 132300u && peak(buf, f) > 4000 &&
               peak(buf, f) <= 32767, what);
         snprintf(what, sizeof what, "%s: the cry is the phrase with one note a step off", FAMILY_NAME[fam]);
-        check(cry_from_phrase(&c, &s), what);
+        if (fam == FAM_DRONE)                   /* (one note held: it twice, then a step off) */
+            check(c.n == 3u && c.note[0] == c.note[1] && c.note[2] != c.note[0] && c.note[2] - c.note[0] <= 2 &&
+                  c.note[0] - c.note[2] <= 2, what);
+        else check(cry_from_phrase(&c, &s), what);
         memcpy(again, buf, sizeof buf);
         render_cry(&s, &m, &c, buf);
         snprintf(what, sizeof what, "%s: the cry again, sample for sample the same", FAMILY_NAME[fam]);

@@ -1,0 +1,111 @@
+# FM Rancher's band (tests/seq_test.py checks it): a monster, then a Drummer (one key tapped in a rhythm) and a Drone
+# (one note held), then SEQ: the drums by hand on the starter kit (hold a step's key, play a note), the monster on
+# track 1, REC over a MIDI clock (120 BPM) records three notes, the drum track to the Drummer, STOP, the slot saved.
+# Buttons: SEL 3, EDIT 6, HOME 8, SAVE 9, SEQ 11, PLAY 12, REC 13; SELECT = enc 0, PRESETS = enc 6
+1000 btn 13
+1300 keys 128
+1380 keys 0
+1600 keys 512
+1680 keys 0
+1900 keys 2048
+1980 keys 0
+2200 keys 128
+2280 keys 0
+2500 keys 2048
+2580 keys 0
+2800 keys 4096
+2880 keys 0
+3100 keys 16384
+3180 keys 0
+3700 keys 2048
+3780 keys 0
+4000 keys 512
+4080 keys 0
+4300 keys 128
+4380 keys 0
+4800 btn 12
+7300 btn 9
+7800 btn 8
+8000 shot
+8200 btn 13
+8400 shot
+8500 keys 128
+8560 keys 0
+8750 keys 128
+8810 keys 0
+9000 keys 128
+9060 keys 0
+9125 keys 128
+9185 keys 0
+9250 keys 128
+9310 keys 0
+9500 keys 128
+9560 keys 0
+10000 keys 128
+10060 keys 0
+11000 shot
+14300 shot
+14800 btn 9
+15000 shot
+15500 btn 8
+15800 btn 13
+16000 keys 128
+17500 shot
+18600 keys 0
+22800 shot
+23200 btn 8
+23600 btn 11
+23900 shot
+24000 keys 1
+24080 keys 524289
+24200 keys 0
+24300 keys 128
+24380 keys 524416
+24500 keys 0
+24600 keys 16384
+24680 keys 540672
+24800 keys 0
+24900 keys 2097152
+24980 keys 2621440
+25100 keys 0
+25200 keys 128
+25280 keys 640
+25400 keys 0
+25500 keys 2097152
+25580 keys 2097664
+25700 keys 0
+25800 keys 16
+25880 keys 8208
+26000 keys 0
+26100 keys 2048
+26180 keys 10240
+26300 keys 0
+26400 keys 262144
+26480 keys 270336
+26600 keys 0
+26700 keys 16777216
+26780 keys 16785408
+26900 keys 0
+27000 shot
+27200 enc 0 1
+27400 enc 6 1
+27600 keys 1
+27680 keys 129
+27800 keys 0
+28000 shot
+28200 btn 13
+28500 midi 0xFA 0 0
+28500 clock 120 400
+29010 keys 2048
+29110 keys 0
+29510 keys 16384
+29610 keys 0
+29960 keys 262144
+30060 keys 0
+29700 shot
+30600 btn 13
+32600 enc 0 -1
+32800 enc 6 1
+33000 shot
+36900 midi 0xFC 0 0
+40000 end

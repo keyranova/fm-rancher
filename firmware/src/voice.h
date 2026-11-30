@@ -94,6 +94,8 @@ static const fm_range_t FM_RANGE[FAM_COUNT] = {
     {{256, 1024, 0, 0},    {900, 1300},  {400, 400},  {32550, 32650}, {100, 100},  {20, 20}, {2, 2}, {300, 300}, {55, 55},    0, {160, 180}},
     /* METRONOME clicks in time */
     {{512, 0, 0, 0},       {1600, 2000}, {0, 100},    {31400, 31800}, {0, 0},      {80, 80}, {6, 6}, {0, 0},     {0, 0},      0, {120, 120}},
+    /* DRUMMER  (plays its drums, drums.h; this only paces nothing) */
+    {{256, 0, 0, 0},       {1600, 2000}, {0, 100},    {31400, 31800}, {0, 0},      {80, 80}, {6, 6}, {0, 0},     {0, 0},      0, {120, 120}},
 };
 static const uint16_t FM_WILD_RATIO[8] = {128, 256, 361, 384, 512, 707, 768, 1024};
 
@@ -210,6 +212,12 @@ static void cry_make(cry_t *c, const summon_t *s, const monster_seed_t *m)
     int32_t rel0;
     if (!rng) rng = 1;
     c->n = 0;
+    if (m->family == FAM_DRONE && s->n && s->n < SUMMON_MIN) {   /* one held note: it, again, then a step off */
+        c->note[0] = c->note[1] = (int8_t)pc_of(s->note[0] + 12u - m->root);
+        c->note[2] = (int8_t)cry_step(c->note[0], seed_next(&rng) & 1u ? 1 : -1, m->mode_family);
+        c->n = 3;
+        return;
+    }
     if (s->n < SUMMON_MIN) return;
     cnt = 3u + ((seed_next(&rng) >> 16) * 3u >> 16);                 /* 3..5 */
     if (cnt > s->n) cnt = s->n;
