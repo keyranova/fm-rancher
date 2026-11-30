@@ -35,6 +35,9 @@ run "summoning (seed.h): a phrase in any key, at any tempo, with wobble, is the 
 $CC -o "$OUT/voice_test" tests/voice_test.c
 run "the monster's voice (voice.h): each family's cry (build/host/cry-*.wav), patches in range, no clipping" "$OUT/voice_test"
 run "FM-1 voice: the cry, a chord in the monster's voice, the cry over a held key" sh tests/run_host.sh tests/scripts/voice.txt
+$CC -o "$OUT/sprite_test" tests/sprite_test.c
+run "the monster's look and name (sprite.h): 32 on build/host/sprites.png; symmetric, whole, eyes, names" "$OUT/sprite_test"
+python3 -c 'from PIL import Image; Image.open("build/host/sprites.ppm").save("build/host/sprites.png")' 2>/dev/null || true
 
 $CC -DBOARD_SMK37=1 -Ifirmware/hal -o "$OUT/smk_flash_test" tests/smk_flash_test.c
 run "SMK-37 flash map: settings, blobs, owner tag, slots in the store; never the head, BTIF/USRTRIM, USR, key_mac" "$OUT/smk_flash_test"

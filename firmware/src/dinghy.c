@@ -43,6 +43,10 @@ static cry_t cry;
 static cry_play_t cry_play;                     /* audio only */
 static volatile uint32_t cry_req;               /* main loop: +1 = sing the cry */
 static uint32_t cry_seen;
+#include "sprite.h"                             /* its look and its name, from the seed */
+static sprite_t mon_sprite;
+static uint16_t mon_pal[SP_NCOL];
+static char mon_name[12];
 static volatile int32_t wheel_q12;              /* the SMK-37's pitch wheel, 1/4096 semitone (MIDI's bend: kit_midi.h) */
 static volatile uint32_t click_on;              /* the click on the beat (the GLOBAL page) */
 static uint32_t click_left, click_wait, click_inc, click_ph, vib_ph;
@@ -195,7 +199,7 @@ static void draw_head(void)                     /* the name, and the monster the
     static const char *const ROOT[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
     char s[40], *p;
     lcd_fill(0, 0, 240, 240, C_BLACK);
-    draw_text_box(0, 18, 240, &FONT_L, APP_NAME, C_ACC, 1);
+    draw_text_box(0, 18, 240, &FONT_L, mon_name, C_ACC, 1);
     p = put(s, FAMILY_NAME[mon.family < FAM_COUNT ? mon.family : FAM_WILD]);
     p = put(p, " in ");
     p = put(p, ROOT[mon.root % 12u]);
@@ -203,16 +207,6 @@ static void draw_head(void)                     /* the name, and the monster the
     draw_text_box(0, 52, 240, &FONT_S, s, C_OFF, 1);
 }
 
-static void draw_note(void)
-{
-    static const char *const NAME[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-    char s[8] = "-";
-    if (last_note < 128u) {
-        char *p = put(s, NAME[last_note % 12u]);
-        if (last_note >= 12u) *p++ = (char)('0' + last_note / 12u - 1u), *p = 0;
-    }
-    draw_text_box(0, 82, 240, &FONT_L, s, C_WHITE, 1);
-}
 
 static void draw_keys(uint32_t lit)             /* bit k: key k sounds */
 {
@@ -241,20 +235,36 @@ static void draw_status(int32_t oct, uint32_t ch)
     draw_text_box(0, 212, 240, &FONT_S, s, C_OFF, 1);
 }
 
-static void draw_midi(uint32_t src, uint32_t bpm10, uint32_t ext, uint32_t run)   /* where notes came from, the tempo */
+/* the middle band (y 74..137): the monster (4 pixels a cell), the last note big, where notes came from, the tempo */
+static void draw_mid(uint32_t src, uint32_t bpm10, uint32_t ext, uint32_t run, int blink)
 {
-    char s[40], *p = s;
+    static const char *const NAME[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    char s[40] = "-", *p;
+    uint32_t x, y;
+    cv_begin(240, 64, C_BLACK);
+    for (y = 0; y < 64u; y++)
+        for (x = 0; x < 64u; x++) {
+            uint32_t c = sprite_pixel(&mon_sprite, x, y, 4u, blink);
+            if (c) cv_pset(20 + (int32_t)x, (int32_t)y, mon_pal[c]);
+        }
+    if (last_note < 128u) {
+        p = put(s, NAME[last_note % 12u]);
+        if (last_note >= 12u) *p++ = (char)('0' + last_note / 12u - 1u), *p = 0;
+    }
+    cv_text(232 - text_w(&FONT_L, s), 4, &FONT_L, s, C_WHITE);
+    p = s;
     *p = 0;
-    if (src) p = put(p, src == 2u ? "TRS IN  " : "USB IN  ");
+    if (src) p = put(p, src == 2u ? "TRS " : "USB ");
     p = put(p, ext ? "SYNC " : run ? "PLAY " : "");
     put_bpm(p, ext ? (bpm10 + 5u) / 10u * 10u : bpm10);   /* (a master's tempo is measured to ~0.3 %: whole BPM) */
-    draw_text_box(0, 120, 240, &FONT_S, s, run ? C_TXT : C_OFF, 1);
+    cv_text(232 - text_w(&FONT_S, s), 44, &FONT_S, s, run ? C_TXT : C_OFF);
+    cv_blit(0, 74);
 }
 
 static void draw_global(void)                   /* the GLOBAL page, all of it */
 {
     char s[40], *p;
-    lcd_fill(0, 82, 240, 130, C_BLACK);
+    lcd_fill(0, 74, 240, 138, C_BLACK);
     draw_text_box(0, 82, 240, &FONT_S, "GLOBAL", C_ACC, 1);
     p = put(s, "K1 MIDI CH   ");
     if (set.ch) put_u(p, set.ch); else put(p, "OMNI");
@@ -297,6 +307,13 @@ static void app_init(void)                     /* the setup: once, at power-on *
         summon_read(&mon_phrase, &mon);
         cry_make(&cry, &mon_phrase, &mon);
         fm_patch_make(&patch, &mon, 0);
+        sprite_make(&mon_sprite, &mon);
+        monster_name(&mon, mon_name);
+        {
+            uint8_t rgb[SP_NCOL][3];
+            sprite_palette(mon.family, mon.root, rgb);
+            for (k = 0; k < SP_NCOL; k++) mon_pal[k] = RGB(rgb[k][0], rgb[k][1], rgb[k][2]);
+        }
     }
     set_load();
     midi_ch = set.ch;
@@ -311,7 +328,7 @@ static void app_init(void)                     /* the setup: once, at power-on *
 static void app_step(void)                     /* one pass of the main loop (dinghy_web.c runs one a millisecond) */
 {
     static uint32_t prev = 0, t_change = 0, dirty = 0, lit_drawn = ~0u, note_drawn = ~0u, status_drawn = ~0u;
-    static uint32_t midi_drawn = ~0u, page = 0, page_drawn = ~0u;   /* page: 0 the keyboard, 1 GLOBAL */
+    static uint32_t midi_drawn = ~0u, page = 0, page_drawn = ~0u, blink_drawn;   /* page: 0 the keyboard, 1 GLOBAL */
     static uint8_t held[27];                    /* the note each key plays */
 #if BOARD_SMK37
     static const uint8_t WHITE[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};   /* white key -> key */
@@ -426,13 +443,15 @@ static void app_step(void)                     /* one pass of the main loop (din
     if (page != (page_drawn & 0xFFu) || page_drawn == ~0u) {
         page_drawn = page;
         if (page == 1u) draw_global();
-        else { lcd_fill(0, 82, 240, 130, C_BLACK); lit_drawn = note_drawn = midi_drawn = ~0u; }
+        else { lcd_fill(0, 74, 240, 138, C_BLACK); lit_drawn = note_drawn = midi_drawn = ~0u; }
     }
     if (page == 0u) {                       /* redraw only what changed */
         if (lit != lit_drawn) { lit_drawn = lit; draw_keys(lit); }
-        if (last_note != note_drawn) { note_drawn = last_note; draw_note(); }
-        if ((st = midi_src | clock_bpm10() << 2 | (uint32_t)clk_ext() << 14 | clk_run << 15) != midi_drawn) {
-            midi_drawn = st; draw_midi(midi_src, clock_bpm10(), (uint32_t)clk_ext(), clk_run);
+        st = midi_src | clock_bpm10() << 2 | (uint32_t)clk_ext() << 14 | clk_run << 15;
+        k = fm1_ms % 3500u < 150u;              /* a blink every 3.5 s */
+        if (last_note != note_drawn || st != midi_drawn || k != blink_drawn) {
+            note_drawn = last_note; midi_drawn = st; blink_drawn = k;
+            draw_mid(midi_src, clock_bpm10(), (uint32_t)clk_ext(), clk_run, (int)k);
         }
     }
     if ((st = (uint32_t)(oct + 2) | (uint32_t)set.ch << 4) != status_drawn) { status_drawn = st; draw_status(oct, set.ch); }
