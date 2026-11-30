@@ -1,5 +1,6 @@
 # FM Rancher's screens: the shrine (an empty ranch), REC, a phrase on the keys, PLAY, the egg, SAVE, the monster,
-# KNOB 1, the ranch (SEL), HOME twice: the shrine. Buttons: REC 13, PLAY 12, SAVE 9, SEL 3, HOME 8; KNOB 1 = enc 2
+# KNOB 1, the ranch (SEL), HOME twice: the shrine; then a second one (a note more), SAVE, PRESETS (enc 6) turns to the
+# first. Buttons: REC 13, PLAY 12, SAVE 9, SEL 3, HOME 8; KNOB 1 = enc 2
 800 shot
 1000 btn 13
 1300 keys 128
@@ -36,4 +37,32 @@
 12000 btn 8
 12400 btn 8
 12900 shot
-13600 end
+13600 btn 13
+13900 keys 128
+13980 keys 0
+14200 keys 512
+14280 keys 0
+14500 keys 2048
+14580 keys 0
+14800 keys 128
+14880 keys 0
+15100 keys 2048
+15180 keys 0
+15400 keys 4096
+15480 keys 0
+15700 keys 16384
+15780 keys 0
+16300 keys 2048
+16380 keys 0
+16600 keys 512
+16680 keys 0
+16900 keys 128
+16980 keys 0
+17200 keys 256
+17280 keys 0
+17700 btn 12
+20300 btn 9
+20800 shot
+21100 enc 6 1
+21500 shot
+22000 end

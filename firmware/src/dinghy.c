@@ -14,7 +14,8 @@
  *     HATCH    the egg, then who came: SAVE keeps it, HOME lets it go; one already on the ranch is simply there again
  *     RANCH    SELECT turns through them, SEL makes one active, EDIT twice lets one go, HOME back
  *   OCT- OCT+  the octave (kept in flash)
- *   PRESETS    the MIDI channel: OMNI (in: all, out: 1) or 1..16
+ *   PRESETS    turns through the ranch's monsters (MONSTER: the next one plays; RANCH: moves the choice). The MIDI
+ *              channel (OMNI or 1..16) is on the GLOBAL page, KNOB 1
  *   GLO        the GLOBAL page: KNOB 1 MIDI channel, KNOB 2 SYNC AUTO / INTERNAL, KNOB 3 tempo, KNOB 4 the click,
  *              PLAY starts / stops the transport, REC tapped = tap tempo, SELECT pressed = VIBE LINK OFF > ON >
  *              CONTROL (FM-1); GLO or HOME = back
@@ -312,7 +313,7 @@ static void draw_monster_look(int blink)
     cv_monster(&mon_sprite, mon_pal, 72, 0, 6u, blink);
     cv_blit(0, 58);
 }
-static void draw_status(int32_t oct, uint32_t ch, int32_t knob)   /* knob 0..3: that knob's place instead */
+static void draw_status(int32_t oct, int32_t knob)   /* the octave, which of the ranch; knob 0..3: that knob's place instead */
 {
     char s[32], *p;
     if (knob >= 0) {
@@ -329,8 +330,12 @@ static void draw_status(int32_t oct, uint32_t ch, int32_t knob)   /* knob 0..3: 
     p = put(s, "OCT ");
     *p++ = oct < 0 ? '-' : '+';
     *p++ = (char)('0' + (oct < 0 ? -oct : oct));
-    p = put(p, "  MIDI ");
-    if (ch) { p = put(p, "CH "); put_u(p, ch); } else put(p, "OMNI");
+    if (ranch.count > 1u) {                     /* PRESETS turns through them */
+        p = put(p, "   ");
+        p = put_u(p, ranch.active + 1u);
+        p = put(p, "/");
+        put_u(p, ranch.count);
+    }
     line(218, s, C_OFF);
 }
 
@@ -543,7 +548,7 @@ static void app_step(void)                     /* one pass of the main loop (din
 #endif
     uint32_t k;
     uint32_t keys, down, up, rel, b, lit = 0, st, go = ~0u;
-    int32_t oct = (int8_t)set.oct, e;
+    int32_t oct = (int8_t)set.oct, e, pre;
     uint32_t base = (uint32_t)((int32_t)KEY0 + 12 * oct);
     if (scr == ~0u) scr = mon_ok ? SCR_MONSTER : SCR_SHRINE;
     if (mirror_poll()) drawn = ~0u;             /* FM-1 Mirror opened (or rows were lost): everything drawn again */
@@ -595,12 +600,7 @@ static void app_step(void)                     /* one pass of the main loop (din
     link_master();
     if (b & (1u << BTN_OCT_DOWN) && oct > -2) { set.oct = (uint8_t)(oct - 1); dirty = 1; t_change = fm1_ms; }
     if (b & (1u << BTN_OCT_UP) && oct < 2) { set.oct = (uint8_t)(oct + 1); dirty = 1; t_change = fm1_ms; }
-    if ((e = link_enc_take(ENC_PRESETS)) != 0) {   /* detents turned since the last call */
-        int32_t c = (int32_t)set.ch + e;
-        set.ch = (uint8_t)(c < 0 ? 0 : c > 16 ? 16 : c);
-        dirty = 1; t_change = fm1_ms; status_drawn = ~0u;
-        if (page) drawn = ~0u;
-    }
+    pre = link_enc_take(ENC_PRESETS);       /* detents turned since the last call: the screens below use them */
     if (b & (1u << BTN_GLO) && scr != SCR_LISTEN && scr != SCR_HATCH) { page ^= 1u; drawn = ~0u; b &= ~(1u << BTN_GLO); }
     if (page == 1u) {                       /* GLOBAL: the panel is its own until GLO or HOME */
         int32_t c;
@@ -622,6 +622,14 @@ static void app_step(void)                     /* one pass of the main loop (din
     /* ---- the screens: what the buttons do there */
     switch (scr) {
     case SCR_MONSTER:
+        if (pre && !page && ranch.count > 1u) { /* PRESETS: the next monster (or the one before), round the ranch */
+            int32_t c = ((int32_t)ranch.active + pre) % (int32_t)ranch.count;
+            ranch.active = (uint8_t)(c < 0 ? c + (int32_t)ranch.count : c);
+            mon_from_ranch();
+            knob = -1;
+            drawn = ~0u;
+            rdirty = 1; t_rchange = fm1_ms;
+        }
         if (b & (1u << BTN_PLAY)) cry_req++;
         if (b & (1u << BTN_REC)) go = SCR_LISTEN;
         if (b & (1u << BTN_HOME)) go = SCR_SHRINE;
@@ -683,7 +691,7 @@ static void app_step(void)                     /* one pass of the main loop (din
         }
         break;
     case SCR_RANCH:
-        if ((e = link_enc_take(ENC_SELECT)) != 0 && ranch.count) {
+        if ((e = link_enc_take(ENC_SELECT) + (page ? 0 : pre)) != 0 && ranch.count) {   /* SELECT or PRESETS */
             int32_t c = (int32_t)cur + e;
             cur = (uint32_t)(c < 0 ? 0 : c >= (int32_t)ranch.count ? (int32_t)ranch.count - 1 : c);
             confirm_t = 0; drawn = ~0u;
@@ -775,9 +783,10 @@ static void app_step(void)                     /* one pass of the main loop (din
         k = fm1_ms % 3500u < 150u;              /* a blink every 3.5 s */
         if (k != look_drawn) { look_drawn = k; draw_monster_look((int)k); }
         if (lit != lit_drawn) { lit_drawn = lit; draw_keys(lit, 158); }
-        if ((st = (uint32_t)(oct + 2) | (uint32_t)set.ch << 4 | (uint32_t)(knob + 1) << 9 | (knob >= 0 ? (uint32_t)(mon_ofs[knob] + 8) << 12 : 0u)) != status_drawn) {
+        if ((st = (uint32_t)(oct + 2) | (uint32_t)ranch.active << 4 | (uint32_t)ranch.count << 8 | (uint32_t)(knob + 1) << 12 |
+                  (knob >= 0 ? (uint32_t)(mon_ofs[knob] + 8) << 16 : 0u)) != status_drawn) {
             status_drawn = st;
-            draw_status(oct, set.ch, knob);
+            draw_status(oct, knob);
         }
         break;
     case SCR_SHRINE:
