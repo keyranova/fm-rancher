@@ -283,17 +283,22 @@ static void cv_disc(int32_t cx, int32_t cy, int32_t r, uint16_t c)
 
 static void line(uint32_t y, const char *s, uint16_t c) { draw_text_box(0, y, 240, &FONT_S, s, c, 1); }
 
-/* MONSTER: the name, its kind, its look at 6 pixels a cell, the keys, then the octave and channel or a knob */
+/* MONSTER, centred (29 px above and below): the name (y 29), its kind and instrument (63), its look at 6 pixels a cell
+ * (87..182) with the notes rising behind it (80..194), the octave and which of the ranch or a knob (195) */
+#define MON_NAME_Y 29u
+#define MON_KIND_Y 63u
+#define MON_LOOK_Y 87u
+#define MON_STATUS_Y 195u
 static void draw_monster_head(void)
 {
     char s[40], *p;
     lcd_fill(0, 0, 240, 240, C_BLACK);
-    draw_text_box(0, 4, 240, &FONT_L, mon_name, C_ACC, 1);
+    draw_text_box(0, MON_NAME_Y, 240, &FONT_L, mon_name, C_ACC, 1);
     p = put_kind(s, &mon);
     p = put(p, "  ");
     p = put(p, mv_preset_name(&patches[patch_i]));   /* its instrument */
     if (ranch.count && ranch.m[ranch.active].again) { p = put(p, "  x"); put_u(p, 1u + ranch.m[ranch.active].again); }
-    line(38, s, C_OFF);
+    line(MON_KIND_Y, s, C_OFF);
 }
 static void draw_monster_look(int blink)
 {
@@ -337,10 +342,11 @@ static int draw_stage(int blink)                /* the monster and the notes, y 
                     look_cache[b][y * 96u + x] = c ? swap16(mon_pal[c]) : 0u;
                 }
     }
-    for (band = 0; band < 2u; band++) {
-        int32_t y0 = band ? 154 : 58, h = band ? 60 : 96;
+    for (band = 0; band < 3u; band++) {         /* above the monster (7 rows), the monster (96), below it (12) */
+        static const uint8_t Y0[3] = {MON_LOOK_Y - 7u, MON_LOOK_Y, MON_LOOK_Y + 96u}, H[3] = {7, 96, 12};
+        int32_t y0 = Y0[band], h = H[band];
         cv_begin(240, (uint32_t)h, C_BLACK);
-        if (!band)
+        if (band == 1u)
             for (y = 0; y < 96u; y++) {
                 int32_t cy = (int32_t)y + hop;
                 if (cy < 0 || cy >= 96) continue;
@@ -357,12 +363,12 @@ static int draw_stage(int blink)                /* the monster and the notes, y 
             if (!pop[i].t || t >= POP_LIFE) continue;
             alive = 1;
             u = t * 1024u / POP_LIFE;           /* 0 .. 1024 of its life */
-            r = 150u * (1024u - ((1024u - u) * (1024u - u) >> 10)) >> 10;   /* up 150 px, fast, then slowing */
+            r = 116u * (1024u - ((1024u - u) * (1024u - u) >> 10)) >> 10;   /* up 116 px, fast, then slowing */
             a = 1024u - (u * u >> 10);                                    /* bright, then fading out */
             sp_hsv((pop[i].note % 12u) * 30u, 170u, 255u * a >> 10, rgb);
             c = swap16(RGB(rgb[0], rgb[1], rgb[2]));
             px = pop[i].x - 8 + ((sine(t * 2900000u) * 5) >> 15);
-            py = 213 - 20 - (int32_t)r - y0;
+            py = (int32_t)(MON_LOOK_Y + 108u) - 20 - (int32_t)r - y0;   /* from just above the status line */
             for (gy = 0; gy < 10u; gy++)
                 for (gx = 0; gx < 8u; gx++) {
                     uint32_t dx, dy;
@@ -390,19 +396,20 @@ static void draw_status(int32_t oct, int32_t knob)   /* the octave, which of the
         p = put(p, mv_knob_name(&patches[patch_i], (uint32_t)knob));
         p = put(p, v < 0 ? "  -" : "  +");
         put_u(p, (uint32_t)(v < 0 ? -v : v));
-        line(218, s, C_ACC);
+        line(MON_STATUS_Y, s, C_ACC);
         return;
     }
     p = put(s, "OCT ");
     *p++ = oct < 0 ? '-' : '+';
     *p++ = (char)('0' + (oct < 0 ? -oct : oct));
+    *p = 0;
     if (ranch.count > 1u) {                     /* PRESETS turns through them */
         p = put(p, "   ");
         p = put_u(p, ranch.active + 1u);
         p = put(p, "/");
         put_u(p, ranch.count);
     }
-    line(218, s, C_OFF);
+    line(MON_STATUS_Y, s, C_OFF);
 }
 
 /* SHRINE: an altar whose stone glows, slowly */
