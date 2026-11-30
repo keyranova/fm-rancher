@@ -70,7 +70,9 @@ From nothing to your own firmware on the FM-1, step by step. Each step works bef
 
 ### 1. Copy it
 
-On GitHub: **Use this template** (top right on this page) or fork it, then clone your copy. Rename nothing yet:
+On GitHub: **Use this template** (top right on this page) or fork it, then clone your copy with its submodule
+(`git clone --recurse-submodules`, or `git submodule update --init` in a clone: `firmware/engines` is
+[Felucca-Engines](https://github.com/hugelton/Felucca-Engines), the monsters' instruments). Rename nothing yet:
 first make sure the unchanged Dinghy builds on your machine.
 
 ### 2. Set up once

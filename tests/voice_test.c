@@ -131,7 +131,7 @@ int main(void)
         f = render_cry(&s, &m, &c, buf);
         for (i = 0; FAMILY_NAME[fam][i]; i++) low[i] = (char)(FAMILY_NAME[fam][i] | 0x20);
         low[i] = 0;
-        snprintf(name, sizeof name, "build/host/cry-%s.wav", low);
+        snprintf(name, sizeof name, "build/host/fm-cry-%s.wav", low);
         write_wav(name, buf, f);
         printf("      %-10s %5.2f %5u %6u %4u %3u          %4u ms %6d\n", FAMILY_NAME[fam], p.ratio / 256.0,
                p.idx_peak, p.fb, p.vib_depth, c.n, f * 10u / 441u, peak(buf, f));
@@ -146,7 +146,7 @@ int main(void)
         snprintf(what, sizeof what, "%s: the cry again, sample for sample the same", FAMILY_NAME[fam]);
         check(!memcmp(again, buf, sizeof buf), what);
     }
-    printf("      (the cries: build/host/cry-*.wav)\n");
+    printf("      (the FM cries: build/host/fm-cry-*.wav)\n");
     for (fam = 0; fam < FAM_COUNT; fam++) {     /* brightness on one note (C4, 0.5 s), not in each family's register */
         fm_voice_t v;
         fm_patch_t p;
