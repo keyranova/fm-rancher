@@ -4,10 +4,11 @@
  * (ranch.h). Below it, platform.c is done (updates, the USB rescue, MIDI over USB and the TRS jack, USB audio, keys,
  * knobs, LEDs, the screen, flash storage; the FM-1 and the SMK-37), and the kit_*.h files bring what OberVave has grown.
  *
- *   keys       play the active monster's FM voice, 4 voices (none yet: a sine); out over USB-MIDI too
+ *   keys       play the active monster's instrument, 4 voices: one of Felucca's engines or FM, picked by its family
+ *              and seed (engines.h; none yet: a sine); out over USB-MIDI too
  *   the screens
- *     MONSTER  its name, family, look; PLAY its cry, KNOB 1-4 its voice (brightness, decay, growl, vibrato, in its
- *              range, kept), REC the shrine listens, HOME the shrine, SEL the ranch
+ *     MONSTER  its name, family, instrument, look; PLAY its cry, KNOB 1-4 its instrument's own four (engines.h: in
+ *              its range, kept), REC the shrine listens, HOME the shrine, SEL the ranch
  *     SHRINE   REC: it listens; SEL the ranch; HOME the monster
  *     LISTEN   play up to 16 notes (keys or MIDI); PLAY or 2 s of quiet ends it, HOME cancels
  *     HATCH    the egg, then who came: SAVE keeps it, HOME lets it go; one already on the ranch is simply there again
@@ -43,13 +44,14 @@ static void clock_rt(uint32_t st);
 
 /* ---- the sound (runs in the audio ISR: keep it short, no flash, no screen) */
 #define NV 4u                                   /* voices */
-#include "voice.h"                              /* FM Rancher: the monster's FM voice and its cry (seed.h: summoning) */
+#include "voice.h"                              /* FM Rancher: the cry, and the 2-operator FM (seed.h: summoning) */
+#include "engines.h"                            /* its instrument: Felucca's engines (firmware/engines), or the FM */
 #include "sprite.h"                             /* its look and its name, from the seed */
 #include "ranch.h"                              /* the monsters kept */
 static fm_voice_t voice[NV];                    /* the keys play the active monster's voice */
-static fm_patch_t patches[2];                   /* its voice: the main loop writes the one the audio is not reading, */
+static mv_patch_t patches[2];                   /* its voice: the main loop writes the one the audio is not reading, */
 static volatile uint32_t patch_i;               /* then points the audio at it */
-static const fm_patch_t PLAIN = {256, 0, 0, 32000, 0, 48, 6, 0, 0, 0, 150};   /* no monster yet: a sine */
+static const fm_patch_t PLAIN = {256, 0, 0, 32000, 0, 48, 6, 0, 0, 0, 150};   /* no monster yet: a sine (FM, no index) */
 static monster_seed_t mon;                      /* the monster the keys play (mon_ok 0: none) */
 static uint32_t mon_ok;
 static int8_t mon_ofs[4];                       /* its KNOB 1-4 */
@@ -107,10 +109,10 @@ static void app_audio(int32_t *out, uint32_t n)
     scale = pitch_q16(pitch);
     vol = midi_vol_q15();
     {
-        const fm_patch_t *p = &patches[patch_i];
-        fm_render(voice, NV, p, out, n, scale, vol);   /* the keys, bent, in the monster's voice */
-        if (cry_req != cry_seen) { cry_seen = cry_req; cry_start(&cry_play, &cry, p, cry_root); }
-        cry_render(&cry_play, p, out, n, vol);
+        const mv_patch_t *p = &patches[patch_i];
+        mv_render(voice, NV, 0, p, out, n, scale, vol);   /* the keys, bent, in the monster's instrument */
+        if (cry_req != cry_seen) { cry_seen = cry_req; cry_start(&cry_play, &cry, &p->fm, cry_root); }
+        mv_cry_render(&cry_play, p, out, n, vol);
     }
     for (i = 0; i < n && click_left; i++) {     /* the click */
         int32_t s;
@@ -192,8 +194,8 @@ static ranch_t ranch;
 static void patch_set(void)                     /* the active monster's voice into the patch the audio is not reading */
 {
     uint32_t n = patch_i ^ 1u;
-    if (mon_ok) fm_patch_make(&patches[n], &mon, mon_ofs);
-    else patches[n] = PLAIN;
+    if (mon_ok) mv_patch_make(&patches[n], &mon, mon_ofs);
+    else { memset(&patches[n], 0, sizeof patches[n]); patches[n].engine = MV_FM; patches[n].fm = PLAIN; }
     patch_i = n;
 }
 static void mon_set(const monster_seed_t *m, const cry_t *c, const int8_t *ofs)
@@ -236,7 +238,6 @@ static void mon_from_ranch(void)                /* the ranch's active one plays 
 #define KEY0 53u                                /* key 0 = F3 */
 enum { SCR_MONSTER, SCR_SHRINE, SCR_LISTEN, SCR_HATCH, SCR_RANCH };
 static const char *const ROOT[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-static const char *const KNOB_NAME[4] = {"BRIGHT", "DECAY", "GROWL", "VIBRATO"};
 static int black(uint32_t note) { return (0x54Au >> (note % 12u)) & 1u; }
 
 static char *put(char *p, const char *a) { while (*a) *p++ = *a++; *p = 0; return p; }
@@ -300,6 +301,8 @@ static void draw_monster_head(void)
     lcd_fill(0, 0, 240, 240, C_BLACK);
     draw_text_box(0, 4, 240, &FONT_L, mon_name, C_ACC, 1);
     p = put_kind(s, &mon);
+    p = put(p, "  ");
+    p = put(p, mv_preset_name(&patches[patch_i]));   /* its instrument */
     if (ranch.count && ranch.m[ranch.active].again) { p = put(p, "  x"); put_u(p, 1u + ranch.m[ranch.active].again); }
     line(38, s, C_OFF);
 }
@@ -317,7 +320,7 @@ static void draw_status(int32_t oct, uint32_t ch, int32_t knob)   /* knob 0..3: 
         p = put(s, "K");
         *p++ = (char)('1' + knob);
         *p++ = ' ';
-        p = put(p, KNOB_NAME[knob]);
+        p = put(p, mv_knob_name(&patches[patch_i], (uint32_t)knob));
         p = put(p, v < 0 ? "  -" : "  +");
         put_u(p, (uint32_t)(v < 0 ? -v : v));
         line(218, s, C_ACC);
@@ -414,7 +417,9 @@ static void draw_hatched(uint32_t again, uint32_t full)
     char s[40], *p;
     lcd_fill(0, 0, 240, 240, C_BLACK);
     draw_text_box(0, 4, 240, &FONT_L, mon_name, C_ACC, 1);
-    put_kind(s, &mon);
+    p = put_kind(s, &mon);
+    p = put(p, "  ");
+    put(p, mv_preset_name(&patches[patch_i]));
     line(38, s, C_OFF);
     draw_monster_look(0);
     if (again) {
