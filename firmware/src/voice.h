@@ -3,7 +3,7 @@
  * settings the seed picks inside a range its family sets, and the cry: a few notes of the summoning phrase, sung
  * back in that voice, one of them a scale step off. tests/voice_test.c renders each family's cry to a WAV.
  *
- *   fm_patch_make(&p, &m, ofs)       the monster's patch; ofs[4] = KNOB 1-4's steps (-8..8) inside its range
+ *   fm_patch_make(&p, &m, ofs)       the monster's patch; ofs[4] = KNOB 1-4's steps from its own, inside its range
  *   fm_render(v, nv, &p, out, n, bend_q16, vol_q15)   in app_audio: n stereo frames added to out
  *   fm_note_on(&v, note, vel), fm_note_off(&v)        from the main loop
  *   cry_make(&c, &s, &m), cry_start(&cp, &c, &p, root), cry_render(...)   the cry, in its own voice

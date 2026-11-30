@@ -23,7 +23,7 @@ typedef struct {
     uint8_t family, root, mode_family, gen;     /* gen: the generators it was made with (SPRITE_VER) */
     int8_t cry[CRY_MAX];                        /* its cry, from the root (the phrase is not kept) */
     uint8_t cry_n;
-    int8_t ofs[4];                              /* KNOB 1-4 in its range, -8..8 */
+    int8_t ofs[4];                              /* KNOB 1-4: steps from its own setting, to each end of the range */
     uint16_t born;                              /* the summons so far when it came: the ranch's order */
     uint8_t again, flags;
     uint8_t stats[8];                           /* (raising: 0 for now) */
@@ -54,7 +54,7 @@ static void ranch_check(ranch_t *r)
     for (i = 0; i < r->count; i++) {
         monster_rec_t *m = &r->m[i];
         if (m->family >= FAM_COUNT || m->root > 11u || m->cry_n < SUMMON_MIN || m->cry_n > CRY_MAX) { ranch_clear(r); return; }
-        for (k = 0; k < 4u; k++) if (m->ofs[k] < -8 || m->ofs[k] > 8) m->ofs[k] = 0;
+        for (k = 0; k < 4u; k++) if (m->ofs[k] < -32 || m->ofs[k] > 32) m->ofs[k] = 0;   /* (a knob reaches each end in 16 steps or so) */
         if (m->again > AGAIN_MAX) m->again = AGAIN_MAX;
     }
     if (r->active >= r->count) r->active = 0;
