@@ -5,6 +5,10 @@
 #   BOARD=smk37 tests/run_host.sh [script]   the SMK-37 build (velocity, pads, faders, wheels, outer keys)
 set -e
 cd "$(dirname "$0")/.."
+# off Linux, in a Linux container (tools/in_docker.sh); DINGHY_DOCKER=0 runs here anyway
+if [ "$(uname -s)" != Linux ] && [ -z "$DINGHY_IN_DOCKER" ] && [ "${DINGHY_DOCKER:-1}" != 0 ]; then
+    exec sh tools/in_docker.sh sh tests/run_host.sh "$@"
+fi
 mkdir -p build/host
 N=dinghy; D=
 if [ "${BOARD:-fm1}" = smk37 ]; then N=dinghy-smk37; D=-DBOARD_SMK37=1; fi

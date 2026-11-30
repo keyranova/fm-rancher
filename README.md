@@ -86,6 +86,9 @@ git clone --depth 1 --branch AC79NN_SDK_V1.2.1_2023-12-13 \
 ```
 
 On macOS the build runs the toolchain in a `linux/amd64` Docker container by itself (have Docker running).
+The host tests (`tests/run_host.sh`, `tests/run_tests.sh`) do the same off Linux, in a small container of their own
+(`tools/in_docker.sh`: Debian with cc, Python 3 and Pillow, made once as `dinghy-host:1`); `DINGHY_DOCKER=0` runs
+them on this computer anyway.
 `JIELI_TOOLCHAIN` and `AC79_SDK` point elsewhere if your copies live somewhere else.
 
 ### 3. Hear it without an FM-1
@@ -96,6 +99,18 @@ tests/run_host.sh                           # -> build/host/dinghy.wav and scree
 
 Host mode runs the same `dinghy.c` on your computer: the sound as a WAV, the screen as images. Most ideas can be
 tried here first, in seconds.
+
+Or play it, in the browser (after Felucca's web emulator):
+
+```sh
+web/emu/build.sh                            # -> build/emu: dinghy.wasm, the worklet, the page; then a test in Node
+python3 -m http.server -d build/emu 8000    # then http://localhost:8000, "Switch on"
+```
+
+The same `dinghy.c`, compiled to WebAssembly against a fake FM-1 (`web/emu/web_fm1.c`), runs in an AudioWorklet:
+the panel with the mouse or the computer keyboard (Z..' and Q..O the keys, 1..= the buttons, [ ] OCT), the
+screen, the LEDs, MIDI in (Web MIDI), the settings kept in the browser. With no `emcc` here, `build.sh` runs in
+Emscripten's container (Docker).
 
 ### 4. Your first change
 
