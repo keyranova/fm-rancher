@@ -1,0 +1,82 @@
+# A track's own page (tests/seq_test.py checks it): a monster, then SEQ, SEL: the drum grid on the starter kit (white
+# keys a step in the row; the black keys the rows in order, kick, snare, hat, open, extra: the 3rd (A#3) the hats, the
+# 2nd (G#3) the snare), the snare on 13 made LOUD (KNOB 4), the KIT view; then track 2 with the monster, its piano
+# roll: notes from the keys at the cursor, PRESETS the cursor, START moves a note, LENGTH 4, VEL 80 (5 steps of 4
+# down from the keys' 100); PLAY on our own clock. Buttons: SEL 3, EDIT 6, HOME 8, SAVE 9, SEQ 11, PLAY 12, REC 13;
+# SELECT enc 0, KNOB 1-4 enc 2-5, PRESETS enc 6
+1000 btn 13
+1300 keys 128
+1380 keys 0
+1600 keys 512
+1680 keys 0
+1900 keys 2048
+1980 keys 0
+2200 keys 128
+2280 keys 0
+2500 keys 2048
+2580 keys 0
+2800 keys 4096
+2880 keys 0
+3100 keys 16384
+3180 keys 0
+3700 keys 2048
+3780 keys 0
+4000 keys 512
+4080 keys 0
+4300 keys 128
+4380 keys 0
+4800 btn 12
+7300 btn 9
+8000 btn 11
+8300 btn 3
+8500 shot
+8600 keys 1
+8660 keys 0
+8750 keys 128
+8810 keys 0
+8900 keys 16384
+8960 keys 0
+9050 keys 2097152
+9110 keys 0
+9200 keys 32
+9260 keys 0
+9350 keys 16
+9410 keys 0
+9500 keys 2048
+9560 keys 0
+9650 keys 262144
+9710 keys 0
+9800 keys 16777216
+9860 keys 0
+9950 keys 8
+10010 keys 0
+10100 keys 128
+10160 keys 0
+10250 keys 2097152
+10310 keys 0
+10400 enc 5 1
+10600 shot
+10700 btn 6
+10900 shot
+11000 btn 6
+11200 btn 3
+11400 enc 0 1
+11600 enc 6 1
+11800 btn 3
+12100 keys 128
+12160 keys 0
+12250 keys 2048
+12310 keys 0
+12400 enc 6 2
+12550 keys 16384
+12610 keys 0
+12700 enc 6 -1
+12850 enc 4 3
+13000 enc 5 -5
+13150 enc 6 -3
+13300 enc 3 1
+13500 shot
+13600 btn 12
+17800 shot
+17900 btn 12
+18400 end

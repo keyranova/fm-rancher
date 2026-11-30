@@ -115,3 +115,10 @@ EXPORT uint32_t web_screen_id(void) { return scr; }   /* SCR_MONSTER .. SCR_RANC
 EXPORT uint32_t web_ranch_count(void) { return ranch.count; }
 EXPORT uint32_t web_active_seed(void) { return mon_ok ? mon.seed : 0u; }
 EXPORT uint32_t web_active_again(void) { return ranch.count ? ranch.m[ranch.active].again : 0u; }
+EXPORT uint32_t web_seq_has(uint32_t t, uint32_t step) { return t < SEQ_TRK ? (uint32_t)seq_step_has(pat(), t, step) : 0u; }
+EXPORT uint32_t web_seq_drum(uint32_t step) { return pat()->drum[step & 15u]; }
+EXPORT uint32_t web_seq_note(uint32_t t, uint32_t step) { return t && t <= SEQ_MON ? pat()->note[t - 1u][step & 15u] : 0u; }
+EXPORT uint32_t web_seq_who(uint32_t t) { return t < SEQ_TRK && pat()->who[t].on ? pat()->who[t].seed : 0u; }
+EXPORT uint32_t web_seq_step(void) { return seq_step_now; }
+EXPORT uint32_t web_running(void) { return clk_run; }
+EXPORT uint32_t web_drum_hits(void) { uint32_t s, n = 0; for (s = 0; s < DR_N; s++) n += sdr[s].seen; return n; }

@@ -122,12 +122,12 @@ int main(void)
     }
 
     {   /* the secret shapes */
-        static const uint8_t drone[] = {60, 60, 60, 60};
+        static const uint8_t taps[] = {60, 60, 60, 60};
         static const uint8_t glitch[] = {64, 60, 61, 62, 63, 64, 65, 67};
         static const uint8_t dream[] = {60, 62, 64, 66, 68, 66};
         static const uint8_t mirror[] = {60, 64, 67, 72, 67, 64, 60};
         static const uint8_t metro[] = {60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62, 60, 60};
-        check(family_of(drone, sizeof drone) == FAM_DRONE, "one note repeated: a Drone");
+        check(family_of(taps, sizeof taps) == FAM_DRUMMER, "one key tapped: a Drummer (not a Drone any more)");
         check(family_of(glitch, sizeof glitch) == FAM_GLITCH, "a chromatic run of 6: a Glitch");
         check(family_of(dream, sizeof dream) == FAM_DREAMER, "a whole-tone scale: a Dreamer");
         check(family_of(mirror, sizeof mirror) == FAM_MIRROR, "the same backwards: a Mirror");
@@ -165,6 +165,61 @@ int main(void)
             for (j = 0; j < i; j++) dup += seen[j] == seen[i];
         }
         check(dup == 0, "200 random 12-note phrases: 200 different seeds");
+    }
+
+    {   /* a rhythm on one key: a Drummer, its seed from the rhythm (read finely), in any key, at any tempo */
+        static const uint8_t one[8] = {62, 62, 62, 62, 62, 62, 62, 62};
+        static const uint8_t r1[7] = {2, 2, 1, 1, 2, 4, 2}, r2[7] = {2, 2, 1, 1, 2, 3, 2}, r3[7] = {2, 1, 1, 2, 2, 4, 2};
+        uint32_t ok_all = 1;
+        monster_seed_t d1 = play(one, r1, 8, 0, 120, 0, &ok), d2, d3;
+        check(ok && d1.family == FAM_DRUMMER && d1.root == 2u && !fam_secret(d1.family), "a rhythm tapped on D: a Drummer in D, not a secret");
+        for (i = 0; i < 20u; i++) {             /* any key, 80..200 ms a beat, +-8 % wobble */
+            d2 = play(one, r1, 8, (int32_t)(i % 7u) - 3, 80u + 6u * i, 8, &ok);
+            ok_all &= ok && d2.seed == d1.seed && d2.family == FAM_DRUMMER;
+        }
+        check(ok_all, "the same rhythm in another key, at another tempo, with wobble: the same Drummer's seed");
+        d2 = play(one, r2, 8, 0, 120, 0, &ok);
+        d3 = play(one, r3, 8, 0, 120, 0, &ok);
+        check(d2.seed != d1.seed && d3.seed != d1.seed && d2.seed != d3.seed,
+              "a dotted gap for a long one, or the gaps in another order: other Drummers");
+        {
+            static const uint8_t tune[8] = {62, 64, 62, 64, 62, 64, 62, 64};
+            b = play(tune, r1, 8, 0, 120, 0, &ok);
+            check(b.family != FAM_DRUMMER, "the same rhythm on two keys: a tune, not a Drummer");
+        }
+        {
+            summon_t s;
+            uint8_t q[SUMMON_MAX];
+            summon_reset(&s);
+            summon_add(&s, 60, 0); summon_add(&s, 60, 200); summon_add(&s, 60, 300); summon_add(&s, 60, 400);
+            summon_add(&s, 60, 700); summon_add(&s, 60, 1100);
+            summon_gaps(&s, q);
+            check(q[0] == 2 && q[1] == 1 && q[2] == 1 && q[3] == 3 && q[4] == 4, "gaps 200 100 100 300 400 ms in half-medians (200): 2 1 1 3 4");
+        }
+    }
+
+    {   /* one note held: a Drone */
+        summon_t s;
+        monster_seed_t m1, m2, m3;
+        int r;
+        summon_reset(&s); summon_add(&s, 64, 1000); summon_release(&s, 64, 3200);
+        r = summon_read(&s, &m1);
+        check(r == 0 && m1.family == FAM_DRONE && m1.root == 4u && fam_secret(m1.family), "E held 2.2 s: a Drone in E, a secret");
+        summon_reset(&s); summon_add(&s, 69, 5000); summon_release(&s, 69, 7300);
+        summon_read(&s, &m2);
+        check(m2.family == FAM_DRONE && m2.seed == m1.seed && m2.root == 9u, "A held as long: the same Drone, in A");
+        summon_reset(&s); summon_add(&s, 64, 1000); summon_release(&s, 64, 5200);
+        summon_read(&s, &m3);
+        check(m3.family == FAM_DRONE && m3.seed != m1.seed, "E held 4.2 s: another Drone (a second a kind, 6 kinds)");
+        summon_reset(&s); summon_add(&s, 64, 1000); summon_release(&s, 64, 1400);
+        check(summon_read(&s, &m3) == -1, "one note, short: the shrine is silent");
+        summon_reset(&s); summon_add(&s, 64, 1000);
+        check(summon_held(&s) == 1u, "a note not let go is still held (the shrine waits)");
+        summon_close(&s, 3500);
+        check(summon_held(&s) == 0u && summon_read(&s, &m3) == 0 && m3.family == FAM_DRONE,
+              "held to the end (PLAY): it counts as held till then, a Drone");
+        summon_reset(&s); summon_add(&s, 60, 0); summon_add(&s, 64, 5); summon_release(&s, 64, 100);
+        check(s.n == 1u && summon_held(&s) == 1u, "a chord's other note let go: the note kept is still held");
     }
 
     printf(fails ? "seed: %d FAILED\n" : "seed: all ok\n", fails);

@@ -7,7 +7,9 @@
  *   ranch_add(&r, &m, &cry)   a new one in the next place; -1 = full
  *   ranch_again(&r, i)        summoned again: counted (stats from it once raising comes)
  *   ranch_remove(&r, i)       let go: the others move up
- *   ranch_check(&r)           after a load: anything out of range, a fresh ranch */
+ *   ranch_check(&r)           after a load: anything out of range, a fresh ranch
+ *   ranch_found(&r, fam)      a secret shape (or a Drummer) has been kept before
+ * A Drummer (seed.h: a rhythm on one key) is kept as any monster; its cry is coded hits (drums.h cry_make_drum). */
 #ifndef RANCH_H
 #define RANCH_H
 #include <stdint.h>
@@ -32,7 +34,7 @@ typedef struct {
 
 typedef struct {
     uint8_t ver, count, active, spare0;
-    uint32_t secrets;                           /* bit k: secret shape FAM_DRONE + k found */
+    uint32_t secrets;                           /* bit k: FAM_DRONE + k kept once (the secrets; bit 5: a Drummer) */
     uint16_t born, spare1;
     monster_rec_t m[RANCH_MAX];
 } ranch_t;
@@ -103,6 +105,11 @@ static int ranch_add(ranch_t *r, const monster_seed_t *m, const cry_t *c, uint32
     rec->born = ++r->born;
     if (m->family >= FAM_DRONE) r->secrets |= 1u << (m->family - FAM_DRONE);
     return (int)r->count++;
+}
+
+static int ranch_found(const ranch_t *r, uint32_t fam)
+{
+    return fam >= FAM_DRONE && fam < FAM_COUNT && (r->secrets >> (fam - FAM_DRONE) & 1u);
 }
 
 static void ranch_again(ranch_t *r, uint32_t i)

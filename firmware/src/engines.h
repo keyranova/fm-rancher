@@ -19,8 +19,8 @@
 #include "voice.h"
 
 /* ---- Felucca-Engines, as its host must have it (felucca_engine.h, "What the host provides") */
-#define NVOICE 4                                /* voices a part: the keys' four (part 0), the cry's one (part 1) */
-#define NPART 2
+#define NVOICE 4                                /* voices a part: the keys' four (part 0), the cry's one (part 1), a track's one (2..4) */
+#define NPART 5                                 /* the keys, the cry, the sequencer's three monster tracks */
 #ifdef FS                                       /* (platform.c's FS is 44100u; the tables' is 44100: the same rate) */
 #undef FS
 #endif
@@ -59,6 +59,7 @@ static const uint8_t MV_CHOICE[FAM_COUNT][4] = {
     {I(MV_TRIO, 4), I(MV_WHEEL, 2), I(MV_ANALOG, 3), I(MV_ANALOG, 11)}, /* DREAMER  CHIP CHOIR, GOSPEL, PWM STR, STRINGS */
     {I(MV_PHASE, 4), I(MV_LOFI, 3), I(MV_PHASE, 3), 0},                 /* MIRROR   BELL, WAVE LEAD, RESO */
     {I(MV_LOFI, 0), I(MV_LOFI, 1), I(MV_ANALOG, 8), 0},                 /* METRONOME PULSE LD, WAVE BASS, PLUCK */
+    {I(MV_NOISE, 2), 0, 0, 0},                                          /* DRUMMER  (it plays drums.h's kit instead) */
 };
 
 typedef struct {
@@ -260,13 +261,14 @@ static void mv_render(fm_voice_t *vs, uint32_t nv, uint32_t part, const mv_patch
                       uint32_t bend_q16, int32_t vol)
 {
     const engine_t *e;
-    track_t *t = &trk[part & 1u];
+    track_t *t = &trk[part < NPART ? part : 0u];
+    if (part >= NPART) part = 0;
     uint32_t i, k, j;
     if (p->engine == MV_FM) { fm_render(vs, nv, &p->fm, out, n, bend_q16, vol); return; }
     e = MV_ENGINE[p->engine];
-    if (mv_last[part & 1u] != p->engine) {      /* another instrument: its voices from silence */
+    if (mv_last[part] != p->engine) {           /* another instrument: its voices from silence */
         memset(t->v, 0, sizeof t->v);
-        mv_last[part & 1u] = p->engine;
+        mv_last[part] = p->engine;
     }
     for (k = 0; k < P_COUNT; k++) t->p[k] = p->p[k];
     if (nv > NVOICE) nv = NVOICE;

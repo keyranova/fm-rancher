@@ -31,7 +31,7 @@ run "MIDI clock sync: locked to a master for 5 minutes, no drift (kit_clock.h)" 
 $CC -Ifirmware/hal -Ifirmware/src -o "$OUT/backup_test" tests/backup_test.c
 run "backup over SysEx: HELLO, READ, ERASE, WRITE, DONE, the region guard (kit_backup.h)" "$OUT/backup_test"
 $CC -o "$OUT/seed_test" tests/seed_test.c
-run "summoning (seed.h): a phrase in any key, at any tempo, with wobble, is the same monster; modes; secrets" "$OUT/seed_test"
+run "summoning (seed.h): a phrase in any key, at any tempo, with wobble, is the same monster; modes; secrets; rhythms" "$OUT/seed_test"
 $CC -o "$OUT/voice_test" tests/voice_test.c
 run "the monster's voice (voice.h): each family's cry (build/host/cry-*.wav), patches in range, no clipping" "$OUT/voice_test"
 $CC -o "$OUT/engines_test" tests/engines_test.c
@@ -40,7 +40,12 @@ python3 firmware/engines/tools/gen_engine_tables.py "$OUT/fe_tables.h" >/dev/nul
 run "firmware/gen/fe_tables.h is what the submodule's generator writes (python3 firmware/engines/tools/gen_engine_tables.py)" \
     cmp -s firmware/gen/fe_tables.h "$OUT/fe_tables.h"
 $CC -Ifirmware/hal -o "$OUT/ranch_test" tests/ranch_test.c
-run "the ranch (ranch.h): 32 bytes a monster, summoned again found and counted, full, let go, a broken load" "$OUT/ranch_test"
+run "the ranch (ranch.h): 32 bytes a monster, summoned again found and counted, full, let go, a broken load; a Drummer, a Drone" "$OUT/ranch_test"
+$CC -o "$OUT/drums_test" tests/drums_test.c
+run "the drums (drums.h): each hit (build/host/drum-*.wav) at an instrument's level, seeded kits, knobs, the choke, a fill" "$OUT/drums_test"
+$CC -Ifirmware/hal -o "$OUT/pattern_test" tests/pattern_test.c
+run "the patterns (seq.h): steps on and off, recorded, quantized, levels, lengths, the bank in a slot, a broken load" "$OUT/pattern_test"
+run "the band: steps by hand, REC over a MIDI clock, in time to the frame, the slot saved; a track's own page (seq.txt, tracks.txt)" python3 tests/seq_test.py
 run "FM-1 screens: the shrine, REC, a phrase, the egg, SAVE (the blob), KNOB 1, the ranch, HOME" sh tests/run_host.sh tests/scripts/ranch.txt
 $CC -o "$OUT/sprite_test" tests/sprite_test.c
 run "the monster's look and name (sprite.h): 32 on build/host/sprites.png; symmetric, whole, eyes, names" "$OUT/sprite_test"

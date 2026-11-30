@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The browser build in Node, as the worklet drives it (after Felucca's web/emu/emu_test.mjs): it loads with no
 // imports and boots at the shrine; a phrase on the keys hatches a monster, SAVE keeps it, the storage the page keeps
-// brings it back after a reload, and the same phrase again finds it there instead of a second one.
+// brings it back after a reload, and the same phrase again finds it there instead of a second one; the band (SEQ): a
+// pattern entered by hand and recorded with REC plays, is kept in the storage and is there after a reload; a rhythm
+// tapped on one key hatches a Drummer, which then plays the drum track.
 //   node web/emu/emu_test.mjs build/emu/dinghy.wasm
 import { readFileSync } from "node:fs";
 
@@ -28,9 +30,10 @@ function run(ex, ms) {
   }
   return peak;
 }
-const BTN = { OCT_UP: 1, SEL: 3, HOME: 8, SAVE: 9, PLAY: 12, REC: 13 };
-const SCR = { MONSTER: 0, SHRINE: 1, LISTEN: 2, HATCH: 3, RANCH: 4 };
-const ENC_PRESETS = 6;
+const BTN = { OCT_UP: 1, SEL: 3, EDIT: 6, HOME: 8, SAVE: 9, SEQ: 11, PLAY: 12, REC: 13 };
+const SCR = { MONSTER: 0, SHRINE: 1, LISTEN: 2, HATCH: 3, RANCH: 4, SEQ: 5 };
+const ENC_SELECT = 0, ENC_PRESETS = 6;
+const FAM_DRUMMER = 13;
 const tap = (ex, b) => { ex.web_buttons(1 << b); run(ex, 30); ex.web_buttons(0); run(ex, 30); };
 const store = (ex) => new Uint8Array(ex.memory.buffer, ex.web_store_ptr(), ex.web_store_size()).slice();
 // C D E C E F G - E D C on the keys (key 7 = C4), a long G
@@ -126,6 +129,65 @@ check(ex2.web_octave() === 1, "OCT+: the octave is +1");
 const ex3 = await boot(store(ex2));
 run(ex3, 200);
 check(ex3.web_octave() === 1 && ex3.web_ranch_count() === 2, "... still +1 after a reload, the ranch as it was");
+
+// ---- the band: SEQ, the drums by hand, the monster on track 1, REC, and after a reload all of it again
+const ex5 = await boot(store(ex2));
+run(ex5, 300);
+const keys = (ex, m, ms) => { ex.web_keys(m); run(ex, ms); };
+const C4 = 60 + 12 * ex5.web_octave();                // (key 7 is C at this octave)
+tap(ex5, BTN.SEQ);
+check(ex5.web_screen_id() === SCR.SEQ, "SEQ: the band");
+keys(ex5, 1 << 0, 60); keys(ex5, 1 << 0 | 1 << 19, 60); keys(ex5, 0, 60);   // step 1 held, C5: a kick
+check(ex5.web_seq_drum(0) === 1, "hold step 1's key, play a C: a kick on step 1 (the starter kit)");
+keys(ex5, 1 << 7, 60); keys(ex5, 0, 60);                                    // step 5's key alone: on, as the last
+check(ex5.web_seq_drum(4) === 1, "step 5's key on its own: on, with what went last (the kick)");
+keys(ex5, 1 << 7, 60); keys(ex5, 1 << 7 | 1 << 9, 60); keys(ex5, 0, 60);   // step 5 and a D: a snare too
+check(ex5.web_seq_drum(4) === 3, "step 5 and a D: a snare as well");
+ex5.web_enc(ENC_SELECT, 1); run(ex5, 30);
+ex5.web_enc(ENC_PRESETS, 1); run(ex5, 30);
+check(ex5.web_seq_who(1) !== 0, "track 2 chosen, PRESETS: a monster from the ranch plays it");
+keys(ex5, 1 << 0, 60); keys(ex5, 1 << 0 | 1 << 7, 60); keys(ex5, 0, 60);   // step 1 and C4 on track 2
+check(ex5.web_seq_note(1, 0) === C4, "... hold step 1's key, play C: it is on step 1");
+tap(ex5, BTN.REC);
+tap(ex5, BTN.PLAY);
+check(ex5.web_running() === 1, "REC, PLAY: the transport runs");
+let rec = 0;
+const band = run(ex5, 1100);                          // into the bar, then a note played by hand
+keys(ex5, 1 << 11, 80); keys(ex5, 0, 400);
+for (let k = 1; k < 16; k++) if (ex5.web_seq_note(1, k) === C4 + 4) rec = k;
+check(band > 0.05, `the band plays (peak ${band.toFixed(3)})`);
+check(rec > 0, `REC: an E played by hand is on track 2, step ${rec + 1}`);
+tap(ex5, BTN.PLAY);
+tap(ex5, BTN.REC);
+check(ex5.web_running() === 0, "PLAY again: stopped");
+const w5 = ex5.web_store_writes();
+run(ex5, 3000);
+check(ex5.web_store_writes() > w5, "the patterns kept in the storage 2 s after the last change");
+const ex6 = await boot(store(ex5));
+run(ex6, 300);
+check(ex6.web_seq_drum(0) === 1 && ex6.web_seq_drum(4) === 3 && ex6.web_seq_note(1, 0) === C4 &&
+      ex6.web_seq_note(1, rec) === C4 + 4 && ex6.web_seq_who(1) === ex5.web_seq_who(1),
+      "the page reloaded: the drums, track 2 and who plays it, as they were");
+
+// ---- a rhythm on one key: a Drummer, then on the drum track
+if (ex6.web_screen_id() !== SCR.SHRINE) tap(ex6, BTN.HOME);
+check(ex6.web_screen_id() === SCR.SHRINE, "the shrine");
+tap(ex6, BTN.REC);
+[0, 250, 500, 625, 750, 1000].forEach((t, i, a) => { keys(ex6, 1 << 7, 60); keys(ex6, 0, (a[i + 1] ?? t + 300) - t - 60); });
+run(ex6, 2200);
+check(ex6.web_screen_id() === SCR.HATCH && ex6.web_monster_family() === FAM_DRUMMER, "one key tapped in a rhythm: a Drummer hatches");
+const drumCry = run(ex6, 2500);
+check(drumCry > 0.05, `... and its cry is a fill (peak ${drumCry.toFixed(3)})`);
+const drummer = ex6.web_active_seed();
+tap(ex6, BTN.SAVE);
+tap(ex6, BTN.SEQ);
+ex6.web_enc(ENC_PRESETS, 1); run(ex6, 30);
+check(ex6.web_seq_who(0) === drummer, "SEQ, PRESETS on the drums: the Drummer plays the drum track");
+const h0 = ex6.web_drum_hits();
+tap(ex6, BTN.PLAY);
+const kit = run(ex6, 2200);
+tap(ex6, BTN.PLAY);
+check(ex6.web_drum_hits() >= h0 + 4 && kit > 0.05, `... its kit plays the pattern (${ex6.web_drum_hits() - h0} hits, peak ${kit.toFixed(3)})`);
 
 ex.web_master(0);
 ex.web_keys(1 << 7);

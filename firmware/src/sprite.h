@@ -43,6 +43,7 @@ static const sp_shape_t SP_SHAPE[FAM_COUNT] = {
     {5, 7, 7, 160, 2, 0, 0, 0},                 /* DREAMER  a tall cloud */
     {6, 6, 8, 150, 1, 0, 0, 1},                 /* MIRROR   the same upside down */
     {4, 7, 8, 200, 2, 0, 1, 0},                 /* METRONOME a box */
+    {7, 6, 9, 196, 2, 1, 1, 0},                 /* DRUMMER  a drum on legs */
 };
 
 static uint32_t sp_rand(uint32_t *rng, uint32_t n) { return ((seed_next(rng) >> 16) * n) >> 16; }   /* 0..n-1 */
@@ -253,6 +254,7 @@ static const sp_look_t SP_LOOK[FAM_COUNT] = {
     { 90, 245, 255, 220, 255},                  /* DREAMER */
     { 20, 235, 120, 200, 255},                  /* MIRROR   silver */
     {150, 200, 255, 255, 255},                  /* METRONOME */
+    {210, 235, 255, 240, 200},                  /* DRUMMER  bright, warm eyes */
 };
 static void sp_hsv(uint32_t h, uint32_t s, uint32_t v, uint8_t *rgb)   /* h 0..359, s v 0..255 */
 {
@@ -294,12 +296,28 @@ static const char *const SP_SYL[8][8] = {
     {"MO", "PA", "TI", "NU", "KE", "RA", "SO", "BI"},           /* (the secrets' second syllables) */
 };
 static const char *const SP_SECRET[5] = {"OMM", "ERR", "SLUM", "", "TIK"};   /* DRONE GLITCH DREAMER (MIRROR) METRONOME */
+static const char *const SP_DRUM[8] = {"BA", "DUM", "TSS", "KA", "BOP", "RAT", "TUM", "PAK"};   /* DRUMMER: as it sounds */
 
 static void monster_name(const monster_seed_t *m, char *name)   /* name: 9 bytes at least */
 {
     uint32_t rng = m->seed ^ 0xA11CE5EDu, n = 0, k, i, last = 99, fam = m->family < FAM_COUNT ? m->family : FAM_WILD;
     char *p = name;
     if (!rng) rng = 1;
+    if (fam == FAM_DRUMMER) {                   /* 2 or 3 drum sounds */
+        k = 2u + sp_rand(&rng, 2u);
+        for (i = 0; i < k; i++) {
+            uint32_t pick = sp_rand(&rng, 8u);
+            const char *syl;
+            if (pick == last) pick = (pick + 1u) & 7u;
+            last = pick;
+            syl = SP_DRUM[pick];
+            for (n = 0; syl[n]; n++) {}
+            if ((uint32_t)(p - name) + n > 8u) break;
+            while (*syl) *p++ = *syl++;
+        }
+        *p = 0;
+        return;
+    }
     if (fam >= FAM_DRONE && fam != FAM_MIRROR) {               /* a secret: its sound, then a syllable */
         const char *a = SP_SECRET[fam - FAM_DRONE], *b = SP_SYL[7][sp_rand(&rng, 8u)];
         if (fam == FAM_METRONOME) b = "TAK";
