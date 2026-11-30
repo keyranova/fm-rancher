@@ -86,6 +86,9 @@ git clone --depth 1 --branch AC79NN_SDK_V1.2.1_2023-12-13 \
 ```
 
 On macOS the build runs the toolchain in a `linux/amd64` Docker container by itself (have Docker running).
+The host tests (`tests/run_host.sh`, `tests/run_tests.sh`) do the same off Linux, in a small container of their own
+(`tools/in_docker.sh`: Debian with cc, Python 3 and Pillow, made once as `dinghy-host:1`); `DINGHY_DOCKER=0` runs
+them on this computer anyway.
 `JIELI_TOOLCHAIN` and `AC79_SDK` point elsewhere if your copies live somewhere else.
 
 ### 3. Hear it without an FM-1
