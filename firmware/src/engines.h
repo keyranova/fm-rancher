@@ -63,6 +63,7 @@ static const uint8_t MV_CHOICE[FAM_COUNT][4] = {
 
 typedef struct {
     uint8_t engine, preset;                     /* MV_..., the preset it started from */
+    uint8_t family;                             /* (KNOB 1-4 on FM: the family's ranges) */
     int16_t p[P_COUNT];                         /* the part's parameters: ATK, REL, FTYPE, E0..E7 */
     uint8_t dec, sus;                           /* the ADSR's decay time and sustain level (0..127) */
     int8_t fenv;                                /* ENV -> cutoff */
@@ -134,6 +135,7 @@ static void mv_patch_make(mv_patch_t *p, const monster_seed_t *m, const int8_t *
         p->preset = c & 15u;
     }
     p->gain = MV_GAIN[p->engine][p->preset < 12u ? p->preset : 0u];
+    p->family = (uint8_t)fam;
     if (p->engine == MV_FM) return;
     e = MV_ENGINE[p->engine];
     if (p->preset >= e->npresets) p->preset = 0;
@@ -163,6 +165,35 @@ static void mv_patch_make(mv_patch_t *p, const monster_seed_t *m, const int8_t *
         if (want > 600u) want = 600u;
         if (p->fm.cry_ms < want) p->fm.cry_ms = (uint16_t)want;
     }
+}
+
+/* KNOB k: its value now, its range, and how far one step of it moves the value */
+static void mv_knob_get(const mv_patch_t *p, uint32_t k, int32_t *v, int32_t *lo, int32_t *hi, int32_t *step)
+{
+    k &= 3u;
+    if (p->engine == MV_FM) {                   /* voice.h fm_knob: brightness, decay, growl, vibrato */
+        const fm_range_t *r = &FM_RANGE[p->family < FAM_COUNT ? p->family : FAM_WILD];
+        const uint16_t *lh = k == 0u ? r->peak : k == 1u ? r->decay : k == 2u ? r->fb : r->vib;
+        *v = k == 0u ? p->fm.idx_peak : k == 1u ? p->fm.idx_decay : k == 2u ? p->fm.fb : p->fm.vib_depth;
+        *lo = lh[0]; *hi = lh[1];
+        *step = (*hi - *lo) >> 4;
+    } else {
+        int isenum;
+        mv_knob_range(p, k, lo, hi, &isenum);
+        *v = p->p[MV_ENGINE[p->engine]->knob[k]];
+        *step = isenum ? 1 : (*hi - *lo + 15) / 16;
+    }
+}
+/* how far KNOB k may turn from the monster's own setting (the patch made with no turns): to each end of its range,
+ * and no further, so turning back moves it at once */
+static void mv_knob_limits(const monster_seed_t *m, uint32_t k, int32_t *omin, int32_t *omax)
+{
+    mv_patch_t b;
+    int32_t v, lo, hi, step;
+    mv_patch_make(&b, m, 0);
+    mv_knob_get(&b, k, &v, &lo, &hi, &step);
+    *omin = step > 0 ? -((v - lo + step - 1) / step) : 0;
+    *omax = step > 0 ? (hi - v + step - 1) / step : 0;
 }
 
 static const char *mv_knob_name(const mv_patch_t *p, uint32_t k)

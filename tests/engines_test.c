@@ -178,6 +178,30 @@ int main(void)
         }
         check(ok, "KNOB 1-4: the engine's own four, named, moving inside their range");
     }
+    {   /* turned all the way: each end of the range, the last step the one that gets there */
+        uint32_t ok = 1, x = 7u, fixed = 0;
+        for (k = 0; k < 1300u; k++) {
+            monster_seed_t m = {seed_next(&x), (uint8_t)(k % FAM_COUNT), 0, 1, 0};
+            uint32_t j;
+            for (j = 0; j < 4u; j++) {
+                int8_t ofs[4] = {0, 0, 0, 0};
+                int32_t omin, omax, v, lo, hi, step, v1;
+                mv_patch_t p;
+                mv_knob_limits(&m, j, &omin, &omax);
+                ofs[j] = (int8_t)omin; mv_patch_make(&p, &m, ofs); mv_knob_get(&p, j, &v, &lo, &hi, &step);
+                if (step <= 0) { fixed++; ok &= omin == 0 && omax == 0; continue; }
+                ok &= v == lo && omin >= -32 && omax <= 32;
+                ofs[j] = (int8_t)(omin + 1); mv_patch_make(&p, &m, ofs); mv_knob_get(&p, j, &v1, &lo, &hi, &step);
+                ok &= omin == 0 || v1 > lo;
+                ofs[j] = (int8_t)omax; mv_patch_make(&p, &m, ofs); mv_knob_get(&p, j, &v, &lo, &hi, &step);
+                ok &= v == hi;
+                ofs[j] = (int8_t)(omax - 1); mv_patch_make(&p, &m, ofs); mv_knob_get(&p, j, &v1, &lo, &hi, &step);
+                ok &= omax == 0 || v1 < hi;
+            }
+        }
+        printf("      (%u knobs of 5200 have a range of one value: they stay)\n", fixed);
+        check(ok, "every knob turned all the way reaches each end of its range, no dead turns");
+    }
 
     printf(fails ? "engines: %d FAILED\n" : "engines: all ok\n", fails);
     return fails != 0;

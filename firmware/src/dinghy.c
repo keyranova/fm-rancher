@@ -283,12 +283,12 @@ static void cv_disc(int32_t cx, int32_t cy, int32_t r, uint16_t c)
 
 static void line(uint32_t y, const char *s, uint16_t c) { draw_text_box(0, y, 240, &FONT_S, s, c, 1); }
 
-/* MONSTER, centred (29 px above and below): the name (y 29), its kind and instrument (63), its look at 6 pixels a cell
- * (87..182) with the notes rising behind it (80..194), the octave and which of the ranch or a knob (195) */
-#define MON_NAME_Y 29u
-#define MON_KIND_Y 63u
-#define MON_LOOK_Y 87u
-#define MON_STATUS_Y 195u
+/* MONSTER: the name (y 4), its kind and instrument (38), its look at 6 pixels a cell and its knobs (58..153), the notes
+ * rising over them from the bottom (58..213), the octave and which of the ranch (218) */
+#define MON_NAME_Y 4u
+#define MON_KIND_Y 38u
+#define MON_LOOK_Y 58u
+#define MON_STATUS_Y 218u
 static void draw_monster_head(void)
 {
     char s[40], *p;
@@ -308,7 +308,7 @@ static void draw_monster_look(int blink)
 }
 
 /* MONSTER: the notes played rise from the bottom of the screen where their key is (left to right across the 27, this
- * octave; outside it, the edge), in the colour of their note, swaying, fading out behind the monster, which hops */
+ * octave; outside it, the edge), in the colour of their note, swaying, fading out over the monster, which hops */
 #define POP_N 16u
 #define POP_LIFE 1500u                          /* ms */
 static struct { uint32_t t; uint8_t note; int16_t x; } pop[POP_N];
@@ -328,7 +328,37 @@ static void note_pop(uint32_t note)
     pop_alive = 1;
 }
 
-static int draw_stage(int blink)                /* the monster and the notes, y 58..213; 1 while a note still rises */
+/* KNOB 1-4, right of the monster: a box each, 2 x 2 (KNOB 1 2 above, 3 4 below, as on the panel), its name and where it
+ * sits in its range; the one turned last lit for 1.5 s */
+static int32_t knob_hot = -1;                   /* the knob turned last (-1: none lately) */
+static uint32_t knob_hot_t, stage_dirty;
+
+static uint32_t knob_frac(uint32_t k)           /* KNOB k's place in its range, 0..1024 */
+{
+    int32_t lo, hi, v, step;
+    mv_knob_get(&patches[patch_i], k, &v, &lo, &hi, &step);
+    return hi > lo ? (uint32_t)((v - lo) * 1024 / (hi - lo)) : 512u;   /* (a range of one value: half way) */
+}
+static void cv_knobs(void)                      /* into the canvas of the monster's band (96 rows) */
+{
+    uint32_t k;
+    for (k = 0; k < 4u; k++) {
+        int32_t x = 112 + (int32_t)(k & 1u) * 64, y = 2 + (int32_t)(k >> 1) * 48, w = 60, h = 44, tw;
+        uint16_t edge = (int32_t)k == knob_hot ? C_ACC : RGB(60, 60, 70);
+        char lab[12], *q = lab;
+        const char *name = mon_ok ? mv_knob_name(&patches[patch_i], k) : "-";
+        while (*name && q < lab + 8) *q++ = *name++;
+        *q = 0;
+        while ((tw = text_w(&FONT_S, lab)) > w - 4 && q > lab) *--q = 0;   /* (a long name: cut to the box) */
+        cv_rect(x, y, w, 1, edge); cv_rect(x, y + h - 1, w, 1, edge);
+        cv_rect(x, y, 1, h, edge); cv_rect(x + w - 1, y, 1, h, edge);
+        cv_text(x + (w - tw) / 2, y + 6, &FONT_S, lab, (int32_t)k == knob_hot ? C_WHITE : C_TXT);
+        cv_rect(x + 7, y + 30, w - 14, 6, RGB(40, 40, 48));
+        if (mon_ok) cv_rect(x + 7, y + 30, (int32_t)((uint32_t)(w - 14) * knob_frac(k) >> 10), 6, (int32_t)k == knob_hot ? C_ACC : C_OFF);
+    }
+}
+
+static int draw_stage(int blink)                /* the monster, its knobs, the notes, y 58..213; 1 while a note still rises */
 {
     uint32_t band, i, x, y, alive = 0, now = fm1_ms;
     int32_t hop = pop_w && now - pop_last < 120u ? -4 : 0;
@@ -342,19 +372,20 @@ static int draw_stage(int blink)                /* the monster and the notes, y 
                     look_cache[b][y * 96u + x] = c ? swap16(mon_pal[c]) : 0u;
                 }
     }
-    for (band = 0; band < 3u; band++) {         /* above the monster (7 rows), the monster (96), below it (12) */
-        static const uint8_t Y0[3] = {MON_LOOK_Y - 7u, MON_LOOK_Y, MON_LOOK_Y + 96u}, H[3] = {7, 96, 12};
+    for (band = 0; band < 2u; band++) {         /* the monster and its knobs (96 rows), below them (60) */
+        static const uint8_t Y0[2] = {MON_LOOK_Y, MON_LOOK_Y + 96u}, H[2] = {96, 60};
         int32_t y0 = Y0[band], h = H[band];
         cv_begin(240, (uint32_t)h, C_BLACK);
-        if (band == 1u)
+        if (band == 0u)
             for (y = 0; y < 96u; y++) {
                 int32_t cy = (int32_t)y + hop;
                 if (cy < 0 || cy >= 96) continue;
                 for (x = 0; x < 96u; x++) {
                     uint16_t v = look_cache[blink ? 1 : 0][y * 96u + x];
-                    if (v) cv_px[(uint32_t)cy * 240u + 72u + x] = v;
+                    if (v) cv_px[(uint32_t)cy * 240u + 8u + x] = v;   /* the monster on the left */
                 }
             }
+        if (band == 0u) cv_knobs();
         for (i = 0; i < POP_N; i++) {
             uint32_t t = now - pop[i].t, u, r, a, gx, gy;
             uint8_t rgb[3];
@@ -363,12 +394,12 @@ static int draw_stage(int blink)                /* the monster and the notes, y 
             if (!pop[i].t || t >= POP_LIFE) continue;
             alive = 1;
             u = t * 1024u / POP_LIFE;           /* 0 .. 1024 of its life */
-            r = 116u * (1024u - ((1024u - u) * (1024u - u) >> 10)) >> 10;   /* up 116 px, fast, then slowing */
+            r = 150u * (1024u - ((1024u - u) * (1024u - u) >> 10)) >> 10;   /* up 150 px, fast, then slowing */
             a = 1024u - (u * u >> 10);                                    /* bright, then fading out */
             sp_hsv((pop[i].note % 12u) * 30u, 170u, 255u * a >> 10, rgb);
             c = swap16(RGB(rgb[0], rgb[1], rgb[2]));
             px = pop[i].x - 8 + ((sine(t * 2900000u) * 5) >> 15);
-            py = (int32_t)(MON_LOOK_Y + 108u) - 20 - (int32_t)r - y0;   /* from just above the status line */
+            py = 213 - 20 - (int32_t)r - y0;   /* from the bottom, above the status line */
             for (gy = 0; gy < 10u; gy++)
                 for (gx = 0; gx < 8u; gx++) {
                     uint32_t dx, dy;
@@ -377,7 +408,7 @@ static int draw_stage(int blink)                /* the monster and the notes, y 
                         for (dx = 0; dx < 2u; dx++) {
                             int32_t qx = px + (int32_t)(gx * 2u + dx), qy = py + (int32_t)(gy * 2u + dy);
                             if (qx < 0 || qx >= 240 || qy < 0 || qy >= h) continue;
-                            if (!cv_px[(uint32_t)qy * 240u + (uint32_t)qx]) cv_px[(uint32_t)qy * 240u + (uint32_t)qx] = c;   /* behind it */
+                            cv_px[(uint32_t)qy * 240u + (uint32_t)qx] = c;   /* over everything */
                         }
                 }
         }
@@ -610,8 +641,7 @@ static void app_step(void)                     /* one pass of the main loop (din
 {
     static uint32_t prev = 0, t_change = 0, dirty = 0, rdirty = 0, t_rchange = 0, page = 0;
     static uint32_t drawn = ~0u, look_drawn, status_drawn, anim_drawn, from = SCR_SHRINE, frame_t, cry_pop_seen;
-    static uint32_t t_scr, knob_t, cur, confirm_t, hatch_again, hatch_full, revealed;
-    static int32_t knob = -1;
+    static uint32_t t_scr, cur, confirm_t, hatch_again, hatch_full, revealed;
     static const char *msg;
     static uint8_t held[27];                    /* the note each key plays */
 #if BOARD_SMK37
@@ -699,7 +729,7 @@ static void app_step(void)                     /* one pass of the main loop (din
             int32_t c = ((int32_t)ranch.active + pre) % (int32_t)ranch.count;
             ranch.active = (uint8_t)(c < 0 ? c + (int32_t)ranch.count : c);
             mon_from_ranch();
-            knob = -1;
+            knob_hot = -1;
             drawn = ~0u;
             rdirty = 1; t_rchange = fm1_ms;
         }
@@ -709,14 +739,15 @@ static void app_step(void)                     /* one pass of the main loop (din
         if (b & (1u << BTN_SEL)) go = SCR_RANCH;
         for (k = 0; k < 4u; k++)                /* KNOB 1-4: its voice, in its range, kept with it */
             if ((e = link_enc_take(ENC_KNOB1 + k)) != 0) {
-                int32_t v = mon_ofs[k] + e;
-                mon_ofs[k] = (int8_t)(v < -8 ? -8 : v > 8 ? 8 : v);
+                int32_t v = mon_ofs[k] + e, omin, omax;
+                mv_knob_limits(&mon, k, &omin, &omax);   /* to each end of its range, and no further */
+                mon_ofs[k] = (int8_t)(v < omin ? omin : v > omax ? omax : v);
                 if (ranch.count) ranch.m[ranch.active].ofs[k] = mon_ofs[k];
                 patch_set();
-                knob = (int32_t)k; knob_t = fm1_ms; status_drawn = ~0u;
+                knob_hot = (int32_t)k; knob_hot_t = fm1_ms; stage_dirty = 1;
                 rdirty = 1; t_rchange = fm1_ms;
             }
-        if (knob >= 0 && fm1_ms - knob_t > 1500u) { knob = -1; status_drawn = ~0u; }
+        if (knob_hot >= 0 && fm1_ms - knob_hot_t > 1500u) { knob_hot = -1; stage_dirty = 1; }
         break;
     case SCR_SHRINE:
         if (b & (1u << BTN_REC)) go = SCR_LISTEN;
@@ -858,14 +889,14 @@ static void app_step(void)                     /* one pass of the main loop (din
     if (!page) switch (scr) {
     case SCR_MONSTER:
         k = fm1_ms % 3500u < 150u;              /* a blink every 3.5 s */
-        if (k != look_drawn || cache_gen != look_gen || (pop_alive && fm1_ms - frame_t >= 33u)) {   /* ~30 frames a second */
-            look_drawn = k; frame_t = fm1_ms;
+        if (k != look_drawn || cache_gen != look_gen || (stage_dirty && fm1_ms - frame_t >= 20u) ||
+            (pop_alive && fm1_ms - frame_t >= 33u)) {   /* ~30 frames a second while notes rise */
+            look_drawn = k; frame_t = fm1_ms; stage_dirty = 0;
             pop_alive = (uint32_t)draw_stage((int)k);
         }
-        if ((st = (uint32_t)(oct + 2) | (uint32_t)ranch.active << 4 | (uint32_t)ranch.count << 8 | (uint32_t)(knob + 1) << 12 |
-                  (knob >= 0 ? (uint32_t)(mon_ofs[knob] + 8) << 16 : 0u)) != status_drawn) {
+        if ((st = (uint32_t)(oct + 2) | (uint32_t)ranch.active << 4 | (uint32_t)ranch.count << 8) != status_drawn) {
             status_drawn = st;
-            draw_status(oct, knob);
+            draw_status(oct, -1);               /* (the knobs: their boxes) */
         }
         break;
     case SCR_SHRINE:
