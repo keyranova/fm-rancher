@@ -34,7 +34,9 @@ $CC -o "$OUT/seed_test" tests/seed_test.c
 run "summoning (seed.h): a phrase in any key, at any tempo, with wobble, is the same monster; modes; secrets" "$OUT/seed_test"
 $CC -o "$OUT/voice_test" tests/voice_test.c
 run "the monster's voice (voice.h): each family's cry (build/host/cry-*.wav), patches in range, no clipping" "$OUT/voice_test"
-run "FM-1 voice: the cry, a chord in the monster's voice, the cry over a held key" sh tests/run_host.sh tests/scripts/voice.txt
+$CC -Ifirmware/hal -o "$OUT/ranch_test" tests/ranch_test.c
+run "the ranch (ranch.h): 32 bytes a monster, summoned again found and counted, full, let go, a broken load" "$OUT/ranch_test"
+run "FM-1 screens: the shrine, REC, a phrase, the egg, SAVE (the blob), KNOB 1, the ranch, HOME" sh tests/run_host.sh tests/scripts/ranch.txt
 $CC -o "$OUT/sprite_test" tests/sprite_test.c
 run "the monster's look and name (sprite.h): 32 on build/host/sprites.png; symmetric, whole, eyes, names" "$OUT/sprite_test"
 python3 -c 'from PIL import Image; Image.open("build/host/sprites.ppm").save("build/host/sprites.png")' 2>/dev/null || true
