@@ -109,5 +109,9 @@ EXPORT uint16_t *web_screen(void) { return fb; }   /* RGB565 */
 EXPORT uint32_t web_screen_draws(void) { return web_draws; }
 EXPORT uint32_t web_now_ms(void) { return fm1_ms; }
 EXPORT uint32_t web_sample_rate(void) { return FS; }
-EXPORT uint32_t web_monster_family(void) { return mon.family; }   /* (for web/emu/emu_test.mjs) */
+EXPORT uint32_t web_monster_family(void) { return mon_ok ? mon.family : 255u; }   /* (for web/emu/emu_test.mjs) */
 EXPORT int32_t web_octave(void) { return (int8_t)set.oct; }
+EXPORT uint32_t web_screen_id(void) { return scr; }   /* SCR_MONSTER .. SCR_RANCH */
+EXPORT uint32_t web_ranch_count(void) { return ranch.count; }
+EXPORT uint32_t web_active_seed(void) { return mon_ok ? mon.seed : 0u; }
+EXPORT uint32_t web_active_again(void) { return ranch.count ? ranch.m[ranch.active].again : 0u; }
