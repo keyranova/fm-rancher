@@ -395,8 +395,9 @@ async function switchOn() {
   try {
     const ac = new AudioContext({ sampleRate: 44100, latencyHint: "interactive" });
     const [wasm] = await Promise.all([
-      fetch("dinghy.wasm").then((r) => { if (!r.ok) throw new Error(`dinghy.wasm: ${r.status}`); return r.arrayBuffer(); }),
-      ac.audioWorklet.addModule("worklet.js")]);
+      fetch("dinghy.wasm", { cache: "no-cache" })   // (always the latest build: the browser asks the server first)
+        .then((r) => { if (!r.ok) throw new Error(`dinghy.wasm: ${r.status}`); return r.arrayBuffer(); }),
+      ac.audioWorklet.addModule(`worklet.js?t=${Date.now()}`)]);
     node = new AudioWorkletNode(ac, "dinghy", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     node.connect(ac.destination);
     let warned = false;

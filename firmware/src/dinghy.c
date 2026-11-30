@@ -14,7 +14,8 @@
  *     HATCH    the egg, then who came: SAVE keeps it, HOME lets it go; one already on the ranch is simply there again
  *     RANCH    SELECT turns through them, SEL makes one active, EDIT twice lets one go, HOME back
  *   OCT- OCT+  the octave (kept in flash)
- *   PRESETS    the MIDI channel: OMNI (in: all, out: 1) or 1..16
+ *   PRESETS    turns through the ranch's monsters (MONSTER: the next one plays; RANCH: moves the choice). The MIDI
+ *              channel (OMNI or 1..16) is on the GLOBAL page, KNOB 1
  *   GLO        the GLOBAL page: KNOB 1 MIDI channel, KNOB 2 SYNC AUTO / INTERNAL, KNOB 3 tempo, KNOB 4 the click,
  *              PLAY starts / stops the transport, REC tapped = tap tempo, SELECT pressed = VIBE LINK OFF > ON >
  *              CONTROL (FM-1); GLO or HOME = back
@@ -92,6 +93,7 @@ static void app_tick(uint32_t tick, uint32_t ofs)
 
 /* the kit's MIDI in (kit_midi.h) plays the same voices: the pedal and the channel are already applied */
 static void play(uint32_t note, uint32_t vel);
+static void note_pop(uint32_t note);
 static void stop(uint32_t note);
 static void all_off(void);
 #define MIDI_NOTE(on, note, vel) ((on) ? play(note, vel) : stop(note))
@@ -137,6 +139,7 @@ static void play(uint32_t note, uint32_t vel)
         if (score < best) { best = score; pick = v; }
     }
     fm_note_on(&voice[pick], note, vel);        /* (the gate: vel * 64; four voices in step stay under full scale) */
+    note_pop(note);                             /* it rises on the screen */
     if (listening && phrase.n < SUMMON_MAX && !summon_add(&phrase, note, fm1_ms)) heard_t = fm1_ms;   /* the shrine hears it */
 }
 static void stop(uint32_t note)
@@ -198,10 +201,12 @@ static void patch_set(void)                     /* the active monster's voice in
     else { memset(&patches[n], 0, sizeof patches[n]); patches[n].engine = MV_FM; patches[n].fm = PLAIN; }
     patch_i = n;
 }
+static uint32_t look_gen;                       /* +1 whenever the monster changes (its look is drawn again) */
 static void mon_set(const monster_seed_t *m, const cry_t *c, const int8_t *ofs)
 {
     uint8_t rgb[SP_NCOL][3];
     uint32_t k;
+    look_gen++;
     mon = *m;
     cry = *c;
     cry_root = m->root;
@@ -223,6 +228,7 @@ static void mon_from_ranch(void)                /* the ranch's active one plays 
         mon_set(&m, &c, ranch.m[ranch.active].ofs);
     } else {
         mon_ok = 0;
+        look_gen++;
         mon_name[0] = 0;
         cry.n = 0;
         patch_set();
@@ -275,36 +281,24 @@ static void cv_disc(int32_t cx, int32_t cy, int32_t r, uint16_t c)
             if (x * x + y * y <= r * r) cv_pset(cx + x, cy + y, c);
 }
 
-static void draw_keys(uint32_t lit, uint32_t y0)   /* bit k: key k sounds */
-{
-    uint32_t k, w = 0;
-    cv_begin(240, 56, C_BLACK);
-    for (k = 0; k < 27u; k++)                   /* 16 white keys of 14 px from x = 8 */
-        if (!black(KEY0 + k)) {
-            cv_rect(8 + (int32_t)w * 14, 0, 13, 56, lit >> k & 1u ? C_ACC : C_KEY);
-            w++;
-        }
-    for (k = 0, w = 0; k < 27u; k++)            /* the black ones on the line between two white */
-        if (black(KEY0 + k))
-            cv_rect(8 + (int32_t)w * 14 - 5, 0, 9, 34, lit >> k & 1u ? C_ACC : C_BLACK);
-        else
-            w++;
-    cv_blit(0, y0);
-}
-
 static void line(uint32_t y, const char *s, uint16_t c) { draw_text_box(0, y, 240, &FONT_S, s, c, 1); }
 
-/* MONSTER: the name, its kind, its look at 6 pixels a cell, the keys, then the octave and channel or a knob */
+/* MONSTER, centred (29 px above and below): the name (y 29), its kind and instrument (63), its look at 6 pixels a cell
+ * (87..182) with the notes rising behind it (80..194), the octave and which of the ranch or a knob (195) */
+#define MON_NAME_Y 29u
+#define MON_KIND_Y 63u
+#define MON_LOOK_Y 87u
+#define MON_STATUS_Y 195u
 static void draw_monster_head(void)
 {
     char s[40], *p;
     lcd_fill(0, 0, 240, 240, C_BLACK);
-    draw_text_box(0, 4, 240, &FONT_L, mon_name, C_ACC, 1);
+    draw_text_box(0, MON_NAME_Y, 240, &FONT_L, mon_name, C_ACC, 1);
     p = put_kind(s, &mon);
     p = put(p, "  ");
     p = put(p, mv_preset_name(&patches[patch_i]));   /* its instrument */
     if (ranch.count && ranch.m[ranch.active].again) { p = put(p, "  x"); put_u(p, 1u + ranch.m[ranch.active].again); }
-    line(38, s, C_OFF);
+    line(MON_KIND_Y, s, C_OFF);
 }
 static void draw_monster_look(int blink)
 {
@@ -312,7 +306,86 @@ static void draw_monster_look(int blink)
     cv_monster(&mon_sprite, mon_pal, 72, 0, 6u, blink);
     cv_blit(0, 58);
 }
-static void draw_status(int32_t oct, uint32_t ch, int32_t knob)   /* knob 0..3: that knob's place instead */
+
+/* MONSTER: the notes played rise from the bottom of the screen where their key is (left to right across the 27, this
+ * octave; outside it, the edge), in the colour of their note, swaying, fading out behind the monster, which hops */
+#define POP_N 16u
+#define POP_LIFE 1500u                          /* ms */
+static struct { uint32_t t; uint8_t note; int16_t x; } pop[POP_N];
+static uint32_t pop_w, pop_last, pop_alive, cache_gen = ~0u;
+static uint16_t look_cache[2][96u * 96u] __attribute__((section(".pool")));   /* its look, open and blinking */
+static const uint8_t NOTE_GLYPH[10] = {0x08, 0x0C, 0x0A, 0x09, 0x08, 0x08, 0x78, 0xF8, 0xF0, 0x60};   /* an eighth note */
+
+static void note_pop(uint32_t note)
+{
+    int32_t k = (int32_t)note - ((int32_t)KEY0 + 12 * (int8_t)set.oct);
+    k = k < 0 ? 0 : k > 26 ? 26 : k;
+    pop[pop_w % POP_N].t = fm1_ms ? fm1_ms : 1u;
+    pop[pop_w % POP_N].note = (uint8_t)note;
+    pop[pop_w % POP_N].x = (int16_t)(12 + k * 216 / 26);
+    pop_w++;
+    pop_last = fm1_ms;
+    pop_alive = 1;
+}
+
+static int draw_stage(int blink)                /* the monster and the notes, y 58..213; 1 while a note still rises */
+{
+    uint32_t band, i, x, y, alive = 0, now = fm1_ms;
+    int32_t hop = pop_w && now - pop_last < 120u ? -4 : 0;
+    if (cache_gen != look_gen) {                /* its look, once a monster (cv_px's byte order) */
+        uint32_t b;
+        cache_gen = look_gen;
+        for (b = 0; b < 2u; b++)
+            for (y = 0; y < 96u; y++)
+                for (x = 0; x < 96u; x++) {
+                    uint32_t c = mon_ok ? sprite_pixel(&mon_sprite, x, y, 6u, (int)b) : 0u;
+                    look_cache[b][y * 96u + x] = c ? swap16(mon_pal[c]) : 0u;
+                }
+    }
+    for (band = 0; band < 3u; band++) {         /* above the monster (7 rows), the monster (96), below it (12) */
+        static const uint8_t Y0[3] = {MON_LOOK_Y - 7u, MON_LOOK_Y, MON_LOOK_Y + 96u}, H[3] = {7, 96, 12};
+        int32_t y0 = Y0[band], h = H[band];
+        cv_begin(240, (uint32_t)h, C_BLACK);
+        if (band == 1u)
+            for (y = 0; y < 96u; y++) {
+                int32_t cy = (int32_t)y + hop;
+                if (cy < 0 || cy >= 96) continue;
+                for (x = 0; x < 96u; x++) {
+                    uint16_t v = look_cache[blink ? 1 : 0][y * 96u + x];
+                    if (v) cv_px[(uint32_t)cy * 240u + 72u + x] = v;
+                }
+            }
+        for (i = 0; i < POP_N; i++) {
+            uint32_t t = now - pop[i].t, u, r, a, gx, gy;
+            uint8_t rgb[3];
+            uint16_t c;
+            int32_t px, py;
+            if (!pop[i].t || t >= POP_LIFE) continue;
+            alive = 1;
+            u = t * 1024u / POP_LIFE;           /* 0 .. 1024 of its life */
+            r = 116u * (1024u - ((1024u - u) * (1024u - u) >> 10)) >> 10;   /* up 116 px, fast, then slowing */
+            a = 1024u - (u * u >> 10);                                    /* bright, then fading out */
+            sp_hsv((pop[i].note % 12u) * 30u, 170u, 255u * a >> 10, rgb);
+            c = swap16(RGB(rgb[0], rgb[1], rgb[2]));
+            px = pop[i].x - 8 + ((sine(t * 2900000u) * 5) >> 15);
+            py = (int32_t)(MON_LOOK_Y + 108u) - 20 - (int32_t)r - y0;   /* from just above the status line */
+            for (gy = 0; gy < 10u; gy++)
+                for (gx = 0; gx < 8u; gx++) {
+                    uint32_t dx, dy;
+                    if (!(NOTE_GLYPH[gy] >> (7u - gx) & 1u)) continue;
+                    for (dy = 0; dy < 2u; dy++)
+                        for (dx = 0; dx < 2u; dx++) {
+                            int32_t qx = px + (int32_t)(gx * 2u + dx), qy = py + (int32_t)(gy * 2u + dy);
+                            if (qx < 0 || qx >= 240 || qy < 0 || qy >= h) continue;
+                            if (!cv_px[(uint32_t)qy * 240u + (uint32_t)qx]) cv_px[(uint32_t)qy * 240u + (uint32_t)qx] = c;   /* behind it */
+                        }
+                }
+        }
+        cv_blit(0, (uint32_t)y0);
+    }
+    return (int)alive;
+}
+static void draw_status(int32_t oct, int32_t knob)   /* the octave, which of the ranch; knob 0..3: that knob's place instead */
 {
     char s[32], *p;
     if (knob >= 0) {
@@ -323,15 +396,20 @@ static void draw_status(int32_t oct, uint32_t ch, int32_t knob)   /* knob 0..3: 
         p = put(p, mv_knob_name(&patches[patch_i], (uint32_t)knob));
         p = put(p, v < 0 ? "  -" : "  +");
         put_u(p, (uint32_t)(v < 0 ? -v : v));
-        line(218, s, C_ACC);
+        line(MON_STATUS_Y, s, C_ACC);
         return;
     }
     p = put(s, "OCT ");
     *p++ = oct < 0 ? '-' : '+';
     *p++ = (char)('0' + (oct < 0 ? -oct : oct));
-    p = put(p, "  MIDI ");
-    if (ch) { p = put(p, "CH "); put_u(p, ch); } else put(p, "OMNI");
-    line(218, s, C_OFF);
+    *p = 0;
+    if (ranch.count > 1u) {                     /* PRESETS turns through them */
+        p = put(p, "   ");
+        p = put_u(p, ranch.active + 1u);
+        p = put(p, "/");
+        put_u(p, ranch.count);
+    }
+    line(MON_STATUS_Y, s, C_OFF);
 }
 
 /* SHRINE: an altar whose stone glows, slowly */
@@ -531,7 +609,7 @@ static uint32_t scr = ~0u;                      /* the screen (SCR_...), ~0 = no
 static void app_step(void)                     /* one pass of the main loop (dinghy_web.c runs one a millisecond) */
 {
     static uint32_t prev = 0, t_change = 0, dirty = 0, rdirty = 0, t_rchange = 0, page = 0;
-    static uint32_t drawn = ~0u, lit_drawn, look_drawn, status_drawn, anim_drawn, from = SCR_SHRINE;
+    static uint32_t drawn = ~0u, look_drawn, status_drawn, anim_drawn, from = SCR_SHRINE, frame_t, cry_pop_seen;
     static uint32_t t_scr, knob_t, cur, confirm_t, hatch_again, hatch_full, revealed;
     static int32_t knob = -1;
     static const char *msg;
@@ -543,7 +621,7 @@ static void app_step(void)                     /* one pass of the main loop (din
 #endif
     uint32_t k;
     uint32_t keys, down, up, rel, b, lit = 0, st, go = ~0u;
-    int32_t oct = (int8_t)set.oct, e;
+    int32_t oct = (int8_t)set.oct, e, pre;
     uint32_t base = (uint32_t)((int32_t)KEY0 + 12 * oct);
     if (scr == ~0u) scr = mon_ok ? SCR_MONSTER : SCR_SHRINE;
     if (mirror_poll()) drawn = ~0u;             /* FM-1 Mirror opened (or rows were lost): everything drawn again */
@@ -595,12 +673,7 @@ static void app_step(void)                     /* one pass of the main loop (din
     link_master();
     if (b & (1u << BTN_OCT_DOWN) && oct > -2) { set.oct = (uint8_t)(oct - 1); dirty = 1; t_change = fm1_ms; }
     if (b & (1u << BTN_OCT_UP) && oct < 2) { set.oct = (uint8_t)(oct + 1); dirty = 1; t_change = fm1_ms; }
-    if ((e = link_enc_take(ENC_PRESETS)) != 0) {   /* detents turned since the last call */
-        int32_t c = (int32_t)set.ch + e;
-        set.ch = (uint8_t)(c < 0 ? 0 : c > 16 ? 16 : c);
-        dirty = 1; t_change = fm1_ms; status_drawn = ~0u;
-        if (page) drawn = ~0u;
-    }
+    pre = link_enc_take(ENC_PRESETS);       /* detents turned since the last call: the screens below use them */
     if (b & (1u << BTN_GLO) && scr != SCR_LISTEN && scr != SCR_HATCH) { page ^= 1u; drawn = ~0u; b &= ~(1u << BTN_GLO); }
     if (page == 1u) {                       /* GLOBAL: the panel is its own until GLO or HOME */
         int32_t c;
@@ -622,6 +695,14 @@ static void app_step(void)                     /* one pass of the main loop (din
     /* ---- the screens: what the buttons do there */
     switch (scr) {
     case SCR_MONSTER:
+        if (pre && !page && ranch.count > 1u) { /* PRESETS: the next monster (or the one before), round the ranch */
+            int32_t c = ((int32_t)ranch.active + pre) % (int32_t)ranch.count;
+            ranch.active = (uint8_t)(c < 0 ? c + (int32_t)ranch.count : c);
+            mon_from_ranch();
+            knob = -1;
+            drawn = ~0u;
+            rdirty = 1; t_rchange = fm1_ms;
+        }
         if (b & (1u << BTN_PLAY)) cry_req++;
         if (b & (1u << BTN_REC)) go = SCR_LISTEN;
         if (b & (1u << BTN_HOME)) go = SCR_SHRINE;
@@ -683,7 +764,7 @@ static void app_step(void)                     /* one pass of the main loop (din
         }
         break;
     case SCR_RANCH:
-        if ((e = link_enc_take(ENC_SELECT)) != 0 && ranch.count) {
+        if ((e = link_enc_take(ENC_SELECT) + (page ? 0 : pre)) != 0 && ranch.count) {   /* SELECT or PRESETS */
             int32_t c = (int32_t)cur + e;
             cur = (uint32_t)(c < 0 ? 0 : c >= (int32_t)ranch.count ? (int32_t)ranch.count - 1 : c);
             confirm_t = 0; drawn = ~0u;
@@ -721,6 +802,10 @@ static void app_step(void)                     /* one pass of the main loop (din
     if (scr == SCR_HATCH && !hatch_again && !revealed && fm1_ms - t_scr >= 2000u) { revealed = 1; cry_req++; drawn = ~0u; }
 
     midi_poll(0);
+    if (cry_play.v.trig != cry_pop_seen) {      /* a note of the cry: it rises too */
+        cry_pop_seen = cry_play.v.trig;
+        note_pop(cry_play.v.note);
+    }
 
     /* ---- the lights: what sounds (the cry too) on the keys of this octave; while listening, every key glows */
     oct = (int8_t)set.oct;
@@ -758,7 +843,7 @@ static void app_step(void)                     /* one pass of the main loop (din
     st = scr | page << 4;
     if (drawn != st) {
         drawn = st;
-        lit_drawn = look_drawn = status_drawn = anim_drawn = ~0u;
+        look_drawn = status_drawn = anim_drawn = ~0u;
         if (page) draw_global();
         else switch (scr) {
         case SCR_MONSTER: draw_monster_head(); break;
@@ -773,11 +858,14 @@ static void app_step(void)                     /* one pass of the main loop (din
     if (!page) switch (scr) {
     case SCR_MONSTER:
         k = fm1_ms % 3500u < 150u;              /* a blink every 3.5 s */
-        if (k != look_drawn) { look_drawn = k; draw_monster_look((int)k); }
-        if (lit != lit_drawn) { lit_drawn = lit; draw_keys(lit, 158); }
-        if ((st = (uint32_t)(oct + 2) | (uint32_t)set.ch << 4 | (uint32_t)(knob + 1) << 9 | (knob >= 0 ? (uint32_t)(mon_ofs[knob] + 8) << 12 : 0u)) != status_drawn) {
+        if (k != look_drawn || cache_gen != look_gen || (pop_alive && fm1_ms - frame_t >= 33u)) {   /* ~30 frames a second */
+            look_drawn = k; frame_t = fm1_ms;
+            pop_alive = (uint32_t)draw_stage((int)k);
+        }
+        if ((st = (uint32_t)(oct + 2) | (uint32_t)ranch.active << 4 | (uint32_t)ranch.count << 8 | (uint32_t)(knob + 1) << 12 |
+                  (knob >= 0 ? (uint32_t)(mon_ofs[knob] + 8) << 16 : 0u)) != status_drawn) {
             status_drawn = st;
-            draw_status(oct, set.ch, knob);
+            draw_status(oct, knob);
         }
         break;
     case SCR_SHRINE:

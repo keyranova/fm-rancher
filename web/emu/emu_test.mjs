@@ -30,6 +30,7 @@ function run(ex, ms) {
 }
 const BTN = { OCT_UP: 1, SEL: 3, HOME: 8, SAVE: 9, PLAY: 12, REC: 13 };
 const SCR = { MONSTER: 0, SHRINE: 1, LISTEN: 2, HATCH: 3, RANCH: 4 };
+const ENC_PRESETS = 6;
 const tap = (ex, b) => { ex.web_buttons(1 << b); run(ex, 30); ex.web_buttons(0); run(ex, 30); };
 const store = (ex) => new Uint8Array(ex.memory.buffer, ex.web_store_ptr(), ex.web_store_size()).slice();
 // C D E C E F G - E D C on the keys (key 7 = C4), a long G
@@ -95,12 +96,36 @@ tap(ex2, BTN.HOME);
 check(other !== seed && ex2.web_ranch_count() === 1 && ex2.web_active_seed() === seed && ex2.web_screen_id() === SCR.SHRINE,
       "another phrase, HOME: it goes its way, the one kept plays again");
 
+tap(ex2, BTN.REC);                                  // a second one, kept: PRESETS turns between them
+phrase(ex2);
+ex2.web_keys(1 << 8);
+run(ex2, 80);
+ex2.web_keys(0);
+tap(ex2, BTN.PLAY);
+run(ex2, 2500);
+tap(ex2, BTN.SAVE);
+check(ex2.web_ranch_count() === 2 && ex2.web_active_seed() === other && ex2.web_screen_id() === SCR.MONSTER,
+      "another phrase, SAVE: two on the ranch, the new one playing");
+ex2.web_enc(ENC_PRESETS, 1);
+run(ex2, 60);
+check(ex2.web_active_seed() === seed && ex2.web_screen_id() === SCR.MONSTER, "PRESETS a step: the other monster plays");
+ex2.web_enc(ENC_PRESETS, 1);
+run(ex2, 60);
+check(ex2.web_active_seed() === other, "... and a step more: round the ranch, back to the new one");
+ex2.web_enc(ENC_PRESETS, -1);
+run(ex2, 60);
+check(ex2.web_active_seed() === seed, "... a step back: the first one again");
+run(ex2, 3000);
+const ex4 = await boot(store(ex2));
+run(ex4, 300);
+check(ex4.web_ranch_count() === 2 && ex4.web_active_seed() === seed, "the one PRESETS left playing is the one after a reload");
+
 tap(ex2, BTN.OCT_UP);
 run(ex2, 3000);
 check(ex2.web_octave() === 1, "OCT+: the octave is +1");
 const ex3 = await boot(store(ex2));
 run(ex3, 200);
-check(ex3.web_octave() === 1 && ex3.web_ranch_count() === 1, "... still +1 after a reload, the ranch as it was");
+check(ex3.web_octave() === 1 && ex3.web_ranch_count() === 2, "... still +1 after a reload, the ranch as it was");
 
 ex.web_master(0);
 ex.web_keys(1 << 7);
