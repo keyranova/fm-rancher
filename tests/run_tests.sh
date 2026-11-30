@@ -32,6 +32,9 @@ $CC -Ifirmware/hal -Ifirmware/src -o "$OUT/backup_test" tests/backup_test.c
 run "backup over SysEx: HELLO, READ, ERASE, WRITE, DONE, the region guard (kit_backup.h)" "$OUT/backup_test"
 $CC -o "$OUT/seed_test" tests/seed_test.c
 run "summoning (seed.h): a phrase in any key, at any tempo, with wobble, is the same monster; modes; secrets" "$OUT/seed_test"
+$CC -o "$OUT/voice_test" tests/voice_test.c
+run "the monster's voice (voice.h): each family's cry (build/host/cry-*.wav), patches in range, no clipping" "$OUT/voice_test"
+run "FM-1 voice: the cry, a chord in the monster's voice, the cry over a held key" sh tests/run_host.sh tests/scripts/voice.txt
 
 $CC -DBOARD_SMK37=1 -Ifirmware/hal -o "$OUT/smk_flash_test" tests/smk_flash_test.c
 run "SMK-37 flash map: settings, blobs, owner tag, slots in the store; never the head, BTIF/USRTRIM, USR, key_mac" "$OUT/smk_flash_test"

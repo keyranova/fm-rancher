@@ -4,7 +4,8 @@
  * and the TRS jack, USB audio, keys, knobs, LEDs, the screen, flash storage; the FM-1 and the SMK-37), and the kit_*.h
  * files bring what OberVave has grown: take the ones you want.
  *
- *   keys       play sines, 4 voices; the notes go out over USB-MIDI too, on the MIDI channel
+ *   keys       play the monster's FM voice (voice.h), 4 voices; the notes go out over USB-MIDI too, on the MIDI channel
+ *   REC        the monster sings its cry (on the GLOBAL page: tap tempo)
  *   OCT- OCT+  the octave (kept in flash)
  *   PRESETS    the MIDI channel: OMNI (in: all, out: 1) or 1..16
  *   PLAY       starts / stops the transport (our own tempo; with a MIDI clock coming in, the master leads)
@@ -33,13 +34,15 @@ static void clock_rt(uint32_t st);
 
 /* ---- the sound (runs in the audio ISR: keep it short, no flash, no screen) */
 #define NV 4u                                   /* voices */
-static struct {
-    volatile uint32_t inc;                      /* phase step per frame: f * 2^32 / 44100 (unbent) */
-    volatile int32_t gate;                      /* target level, Q15: 0 = released */
-    int32_t amp;                                /* the level now: glides to gate, no clicks */
-    uint32_t ph, age;
-    uint8_t note;
-} voice[NV];
+#include "voice.h"                              /* FM Rancher: the monster's FM voice and its cry (seed.h: summoning) */
+static fm_voice_t voice[NV];                    /* the keys play the monster's voice */
+static fm_patch_t patch;                        /* the active monster's (main loop writes it while silent) */
+static summon_t mon_phrase;                     /* the phrase that summoned it */
+static monster_seed_t mon;
+static cry_t cry;
+static cry_play_t cry_play;                     /* audio only */
+static volatile uint32_t cry_req;               /* main loop: +1 = sing the cry */
+static uint32_t cry_seen;
 static volatile int32_t wheel_q12;              /* the SMK-37's pitch wheel, 1/4096 semitone (MIDI's bend: kit_midi.h) */
 static volatile uint32_t click_on;              /* the click on the beat (the GLOBAL page) */
 static uint32_t click_left, click_wait, click_inc, click_ph, vib_ph;
@@ -75,7 +78,7 @@ static void all_off(void);
 
 static void app_audio(int32_t *out, uint32_t n)
 {
-    uint32_t v, i, scale;
+    uint32_t i, scale;
     int32_t pitch, vol;
     clock_audio(n);                             /* the transport first: its ticks for this block */
     pitch = bend_q12() + wheel_q12;
@@ -83,23 +86,9 @@ static void app_audio(int32_t *out, uint32_t n)
     pitch += (sine(vib_ph) * (int32_t)midi_mod) >> 11;   /* up to +-1/2 semitone (32767 * 127 >> 11 = 2031) */
     scale = pitch_q16(pitch);
     vol = midi_vol_q15();
-    for (v = 0; v < NV; v++) {
-        uint32_t ph = voice[v].ph, step = (uint32_t)(((uint64_t)voice[v].inc * scale) >> 16);   /* (int64 multiply: fine) */
-        int32_t amp = voice[v].amp, g = voice[v].gate;
-        if (!amp && !g)
-            continue;                           /* silent: costs nothing */
-        for (i = 0; i < n; i++) {
-            int32_t s;
-            if (amp < g) { amp += 48; if (amp > g) amp = g; }        /* attack ~5 ms */
-            else if (amp > g) { amp -= 6; if (amp < g) amp = g; }    /* release ~45 ms */
-            ph += step;
-            s = (((sine(ph) * amp) >> 15) * vol) >> 15;
-            out[2u * i] += s;                   /* L */
-            out[2u * i + 1u] += s;              /* R */
-        }
-        voice[v].ph = ph;
-        voice[v].amp = amp;
-    }
+    fm_render(voice, NV, &patch, out, n, scale, vol);   /* the keys, bent, in the monster's voice */
+    if (cry_req != cry_seen) { cry_seen = cry_req; cry_start(&cry_play, &cry, &patch, mon.root); }
+    cry_render(&cry_play, &patch, out, n, vol);
     for (i = 0; i < n && click_left; i++) {     /* the click */
         int32_t s;
         if (click_wait) { click_wait--; continue; }
@@ -112,10 +101,7 @@ static void app_audio(int32_t *out, uint32_t n)
 }
 
 /* ---- notes (main loop) */
-static const uint32_t INC_C9[12] = {            /* MIDI 120..131 (C9..B9); lower octaves shift right */
-    815363807u, 863847862u, 915214929u, 969636441u, 1027294024u, 1088380105u,
-    1153098554u, 1221665363u, 1294309365u, 1371273005u, 1452813141u, 1539201906u};
-static uint32_t ages, last_note = 255;
+static uint32_t last_note = 255;
 
 static void play(uint32_t note, uint32_t vel)
 {
@@ -126,10 +112,7 @@ static void play(uint32_t note, uint32_t vel)
                        : voice[v].gate ? 0x80000000u + voice[v].age : (uint32_t)voice[v].amp + 1u;
         if (score < best) { best = score; pick = v; }
     }
-    voice[pick].note = (uint8_t)note;
-    voice[pick].age = ++ages;
-    voice[pick].inc = INC_C9[note % 12u] >> (10u - note / 12u);
-    voice[pick].gate = (int32_t)(vel * 90u);    /* 127 -> 11430: four voices stay under full scale */
+    fm_note_on(&voice[pick], note, vel);        /* (the gate: vel * 64; four voices in step stay under full scale) */
     last_note = note;
 }
 static void stop(uint32_t note)
@@ -137,7 +120,7 @@ static void stop(uint32_t note)
     uint32_t v;
     for (v = 0; v < NV; v++)
         if (voice[v].note == note)
-            voice[v].gate = 0;
+            fm_note_off(&voice[v]);
 }
 static void all_off(void)
 {
@@ -150,7 +133,7 @@ static int quiet(void)                          /* nothing sounds, not even a re
     uint32_t v;
     for (v = 0; v < NV; v++)
         if (voice[v].gate || voice[v].amp) return 0;
-    return 1;
+    return !cry_busy(&cry_play);
 }
 
 #include "kit_link.h"                           /* the FM-1 as the VIBE FM's controller */
@@ -207,11 +190,17 @@ static char *put_bpm(char *p, uint32_t bpm10)
     return put(p, " BPM");
 }
 
-static void draw_head(void)
+static void draw_head(void)                     /* the name, and the monster the keys play */
 {
+    static const char *const ROOT[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    char s[40], *p;
     lcd_fill(0, 0, 240, 240, C_BLACK);
     draw_text_box(0, 18, 240, &FONT_L, APP_NAME, C_ACC, 1);
-    draw_text_box(0, 52, 240, &FONT_S, "a sine to build on  v" APP_VER, C_OFF, 1);
+    p = put(s, FAMILY_NAME[mon.family < FAM_COUNT ? mon.family : FAM_WILD]);
+    p = put(p, " in ");
+    p = put(p, ROOT[mon.root % 12u]);
+    put(p, "   REC = its cry");
+    draw_text_box(0, 52, 240, &FONT_S, s, C_OFF, 1);
 }
 
 static void draw_note(void)
@@ -290,17 +279,25 @@ static void app_idle(void)
     if (idle_ok) midi_poll(1);
 }
 
-static void app_main(void)
+static void app_init(void)                     /* the setup: once, at power-on */
 {
-    uint32_t prev = 0, k, t_change = 0, dirty = 0, lit_drawn = ~0u, note_drawn = ~0u, status_drawn = ~0u;
-    uint32_t midi_drawn = ~0u, page = 0, page_drawn = ~0u;   /* page: 0 the keyboard, 1 GLOBAL */
-    uint8_t held[27] = {0};                     /* the note each key plays */
+    uint32_t k;
 #if BOARD_SMK37
-    static const uint8_t WHITE[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};   /* white key -> key */
-    uint8_t pad_note[16] = {0}, ext_note[FM1_NKEY] = {0};
-    smk_pw_t wheel = {0};
     smk_pad_events = 1;                         /* the pads as events (smk_pad_take): they play here, lit while they sound */
 #endif
+    {   /* the monster, until the shrine summons others (milestone 4): the first song, C D E C E F G - E D C */
+        static const uint8_t first[] = {60, 62, 64, 60, 64, 65, 67, 64, 62, 60};
+        static const uint8_t beats[] = {1, 1, 1, 1, 1, 1, 2, 1, 1};
+        uint32_t t = 0;
+        summon_reset(&mon_phrase);
+        for (k = 0; k < sizeof first; k++) {
+            summon_add(&mon_phrase, first[k], t);
+            if (k < sizeof beats) t += 300u * beats[k];
+        }
+        summon_read(&mon_phrase, &mon);
+        cry_make(&cry, &mon_phrase, &mon);
+        fm_patch_make(&patch, &mon, 0);
+    }
     set_load();
     midi_ch = set.ch;
     clk_tempo = set.tempo;
@@ -309,131 +306,149 @@ static void app_main(void)
     link_set(set.link);
 
     draw_head();
+}
 
-    for (;;) {
-        uint32_t keys, down, up, rel, b, lit = 0, st;
-        int32_t oct = (int8_t)set.oct, e;
-        uint32_t base = (uint32_t)((int32_t)KEY0 + 12 * oct);
-        if (mirror_poll()) {                    /* FM-1 Mirror opened (or rows were lost): everything drawn again */
-            draw_head();
-            lit_drawn = note_drawn = status_drawn = midi_drawn = page_drawn = ~0u;
-        }
-        if (backup_poll()) { platform_poll(); continue; }   /* a restore from the backup page: nothing else runs */
-        platform_poll();
-        clock_poll();
-
-        if (link_mode == 2u) {                  /* VIBE LINK CONTROL: the panel is the VIBE's */
-            int32_t o = oct;
-            if (link_control(&o)) { draw_head(); lit_drawn = note_drawn = status_drawn = midi_drawn = page_drawn = ~0u; prev = fm1_in.notes; }
-            if (o != oct) { set.oct = (uint8_t)o; dirty = 1; t_change = fm1_ms; }
-            set.link = link_mode;
-            midi_poll(0);                       /* (MIDI in still plays nothing here: the voices were stopped) */
-            all_off();
-            continue;
-        }
-
-        keys = fm1_in.notes;                    /* bit k: key k (0 = F3 .. 26 = G5) */
-        down = keys & ~prev;
-        up = prev & ~keys;
-        prev = keys;
-        for (k = 0; k < 27u; k++) {             /* (a key stops the note it started: the octave may change meanwhile) */
+static void app_step(void)                     /* one pass of the main loop (dinghy_web.c runs one a millisecond) */
+{
+    static uint32_t prev = 0, t_change = 0, dirty = 0, lit_drawn = ~0u, note_drawn = ~0u, status_drawn = ~0u;
+    static uint32_t midi_drawn = ~0u, page = 0, page_drawn = ~0u;   /* page: 0 the keyboard, 1 GLOBAL */
+    static uint8_t held[27];                    /* the note each key plays */
 #if BOARD_SMK37
-            uint32_t vel = fm1_in.key_vel[SMK_KEY_F3 + k];   /* the SMK's keys feel the velocity */
+    static const uint8_t WHITE[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};   /* white key -> key */
+    static uint8_t pad_note[16], ext_note[FM1_NKEY];
+    static smk_pw_t wheel;
+#endif
+    uint32_t k;
+    uint32_t keys, down, up, rel, b, lit = 0, st;
+    int32_t oct = (int8_t)set.oct, e;
+    uint32_t base = (uint32_t)((int32_t)KEY0 + 12 * oct);
+    if (mirror_poll()) {                    /* FM-1 Mirror opened (or rows were lost): everything drawn again */
+        draw_head();
+        lit_drawn = note_drawn = status_drawn = midi_drawn = page_drawn = ~0u;
+    }
+    if (backup_poll()) { platform_poll(); return; }   /* a restore from the backup page: nothing else runs */
+    platform_poll();
+    clock_poll();
+
+    if (link_mode == 2u) {                  /* VIBE LINK CONTROL: the panel is the VIBE's */
+        int32_t o = oct;
+        if (link_control(&o)) { draw_head(); lit_drawn = note_drawn = status_drawn = midi_drawn = page_drawn = ~0u; prev = fm1_in.notes; }
+        if (o != oct) { set.oct = (uint8_t)o; dirty = 1; t_change = fm1_ms; }
+        set.link = link_mode;
+        midi_poll(0);                       /* (MIDI in still plays nothing here: the voices were stopped) */
+        all_off();
+        return;
+    }
+
+    keys = fm1_in.notes;                    /* bit k: key k (0 = F3 .. 26 = G5) */
+    down = keys & ~prev;
+    up = prev & ~keys;
+    prev = keys;
+    for (k = 0; k < 27u; k++) {             /* (a key stops the note it started: the octave may change meanwhile) */
+#if BOARD_SMK37
+        uint32_t vel = fm1_in.key_vel[SMK_KEY_F3 + k];   /* the SMK's keys feel the velocity */
 #else
-            uint32_t vel = 100;
+        uint32_t vel = 100;
 #endif
-            if (down >> k & 1u) { held[k] = (uint8_t)(base + k); key_note(1, held[k], vel); }
-            if (up >> k & 1u) key_note(0, held[k], 0);
-        }
+        if (down >> k & 1u) { held[k] = (uint8_t)(base + k); key_note(1, held[k], vel); }
+        if (up >> k & 1u) key_note(0, held[k], 0);
+    }
 #if BOARD_SMK37
-        while ((e = smk_extkey_take()) >= 0) {  /* the keys left and right of the FM-1's 27: key << 8 | velocity */
-            uint32_t key = (uint32_t)e >> 8, vel = (uint32_t)e & 0x7Fu;
-            if (key >= FM1_NKEY) continue;
-            if (vel) { ext_note[key] = (uint8_t)(base + key - SMK_KEY_F3); key_note(1, ext_note[key], vel); }
-            else if (ext_note[key]) { key_note(0, ext_note[key], 0); ext_note[key] = 0; }
-        }
-        while ((e = smk_pad_take()) >= 0) {     /* a pad: hardware pad << 8 | velocity (0 = let go) */
-            uint32_t pad = ((uint32_t)e >> 8) & 15u, vel = (uint32_t)e & 0x7Fu;
-            uint32_t w = pad < 8u ? pad + 8u : pad - 8u;   /* bottom row = white keys 1-8, top row 9-16 */
-            if (vel) { pad_note[pad] = (uint8_t)(base + WHITE[w]); key_note(1, pad_note[pad], vel); }
-            else if (pad_note[pad]) { key_note(0, pad_note[pad], 0); pad_note[pad] = 0; }
-        }
-        wheel_q12 = smk_pw_bend(&wheel, fm1_in.wheel[0], fm1_ms);   /* 1/4096 semitone */
+    while ((e = smk_extkey_take()) >= 0) {  /* the keys left and right of the FM-1's 27: key << 8 | velocity */
+        uint32_t key = (uint32_t)e >> 8, vel = (uint32_t)e & 0x7Fu;
+        if (key >= FM1_NKEY) continue;
+        if (vel) { ext_note[key] = (uint8_t)(base + key - SMK_KEY_F3); key_note(1, ext_note[key], vel); }
+        else if (ext_note[key]) { key_note(0, ext_note[key], 0); ext_note[key] = 0; }
+    }
+    while ((e = smk_pad_take()) >= 0) {     /* a pad: hardware pad << 8 | velocity (0 = let go) */
+        uint32_t pad = ((uint32_t)e >> 8) & 15u, vel = (uint32_t)e & 0x7Fu;
+        uint32_t w = pad < 8u ? pad + 8u : pad - 8u;   /* bottom row = white keys 1-8, top row 9-16 */
+        if (vel) { pad_note[pad] = (uint8_t)(base + WHITE[w]); key_note(1, pad_note[pad], vel); }
+        else if (pad_note[pad]) { key_note(0, pad_note[pad], 0); pad_note[pad] = 0; }
+    }
+    wheel_q12 = smk_pw_bend(&wheel, fm1_in.wheel[0], fm1_ms);   /* 1/4096 semitone */
 #endif
 
-        b = fm1_input_edges(&rel);              /* buttons pressed since the last call (bit = button id) */
-        link_buttons(b, rel);                   /* (VIBE LINK ON: they go out as well) */
-        link_master();
-        if (b & (1u << BTN_OCT_DOWN) && oct > -2) { set.oct = (uint8_t)(oct - 1); dirty = 1; t_change = fm1_ms; }
-        if (b & (1u << BTN_OCT_UP) && oct < 2) { set.oct = (uint8_t)(oct + 1); dirty = 1; t_change = fm1_ms; }
-        if (b & (1u << BTN_PLAY)) clock_toggle();
-        if (b & (1u << BTN_GLO)) page ^= 1u;
-        if (b & (1u << BTN_HOME)) page = 0;
-        if ((e = link_enc_take(ENC_PRESETS)) != 0) {   /* detents turned since the last call */
-            int32_t c = (int32_t)set.ch + e;
-            set.ch = (uint8_t)(c < 0 ? 0 : c > 16 ? 16 : c);
-            dirty = 1; t_change = fm1_ms; page_drawn = ~0u;
-        }
-        if (page == 1u) {                       /* GLOBAL */
-            int32_t c;
-            uint32_t chg = 0;
-            if ((e = link_enc_take(ENC_KNOB1)) != 0) { c = (int32_t)set.ch + e; set.ch = (uint8_t)(c < 0 ? 0 : c > 16 ? 16 : c); chg = 1; }
-            if ((e = link_enc_take(ENC_KNOB2)) != 0) { set.sync_int = e > 0; clock_set_sync(set.sync_int); chg = 1; }
-            if ((e = link_enc_take(ENC_KNOB3)) != 0) { c = (int32_t)set.tempo + e; set.tempo = (uint8_t)(c < 40 ? 40 : c > 240 ? 240 : c); clk_tempo = set.tempo; chg = 1; }
-            if ((e = link_enc_take(ENC_KNOB4)) != 0) { set.click = e > 0; click_on = set.click; chg = 1; }
-            if (b & (1u << BTN_REC)) { clock_tap(); set.tempo = (uint8_t)clk_tempo; chg = 1; }
-            if (b & (1u << BTN_SEL)) { link_set(link_mode + 1u); set.link = link_mode; chg = 1; }
-            if (chg) { dirty = 1; t_change = fm1_ms; page_drawn = ~0u; }
-            if (link_mode == 2u) { all_off(); continue; }
-        }
-        midi_ch = set.ch;
+    b = fm1_input_edges(&rel);              /* buttons pressed since the last call (bit = button id) */
+    link_buttons(b, rel);                   /* (VIBE LINK ON: they go out as well) */
+    link_master();
+    if (b & (1u << BTN_OCT_DOWN) && oct > -2) { set.oct = (uint8_t)(oct - 1); dirty = 1; t_change = fm1_ms; }
+    if (b & (1u << BTN_OCT_UP) && oct < 2) { set.oct = (uint8_t)(oct + 1); dirty = 1; t_change = fm1_ms; }
+    if (b & (1u << BTN_PLAY)) clock_toggle();
+    if (b & (1u << BTN_GLO)) page ^= 1u;
+    if (b & (1u << BTN_HOME)) page = 0;
+    if (page == 0u && b & (1u << BTN_REC)) cry_req++;   /* the monster sings its cry */
+    if ((e = link_enc_take(ENC_PRESETS)) != 0) {   /* detents turned since the last call */
+        int32_t c = (int32_t)set.ch + e;
+        set.ch = (uint8_t)(c < 0 ? 0 : c > 16 ? 16 : c);
+        dirty = 1; t_change = fm1_ms; page_drawn = ~0u;
+    }
+    if (page == 1u) {                       /* GLOBAL */
+        int32_t c;
+        uint32_t chg = 0;
+        if ((e = link_enc_take(ENC_KNOB1)) != 0) { c = (int32_t)set.ch + e; set.ch = (uint8_t)(c < 0 ? 0 : c > 16 ? 16 : c); chg = 1; }
+        if ((e = link_enc_take(ENC_KNOB2)) != 0) { set.sync_int = e > 0; clock_set_sync(set.sync_int); chg = 1; }
+        if ((e = link_enc_take(ENC_KNOB3)) != 0) { c = (int32_t)set.tempo + e; set.tempo = (uint8_t)(c < 40 ? 40 : c > 240 ? 240 : c); clk_tempo = set.tempo; chg = 1; }
+        if ((e = link_enc_take(ENC_KNOB4)) != 0) { set.click = e > 0; click_on = set.click; chg = 1; }
+        if (b & (1u << BTN_REC)) { clock_tap(); set.tempo = (uint8_t)clk_tempo; chg = 1; }
+        if (b & (1u << BTN_SEL)) { link_set(link_mode + 1u); set.link = link_mode; chg = 1; }
+        if (chg) { dirty = 1; t_change = fm1_ms; page_drawn = ~0u; }
+        if (link_mode == 2u) { all_off(); return; }
+    }
+    midi_ch = set.ch;
 
-        midi_poll(0);
+    midi_poll(0);
 
-        oct = (int8_t)set.oct;
-        base = (uint32_t)((int32_t)KEY0 + 12 * oct);
-        for (k = 0; k < NV; k++)                /* what sounds, on the keys of this octave */
-            if (voice[k].gate && voice[k].note >= base && voice[k].note < base + 27u)
-                lit |= 1u << (voice[k].note - base);
-        for (k = 0; k < 27u; k++)
-            fm1_led_key(KEY_LED(k), lit >> k & 1u);
-        fm1_led_key(BTN_OCT_DOWN, oct < 0);
-        fm1_led_key(BTN_OCT_UP, oct > 0);
-        fm1_led_key(BTN_GLO, page == 1u);
-        {
-            static uint32_t beat_seen, beat_t;   /* PLAY: lit while it runs, out for a moment on each beat */
-            if (clk_ui_beat != beat_seen) { beat_seen = clk_ui_beat; beat_t = fm1_ms; }
-            fm1_led_key(BTN_PLAY, clk_run && fm1_ms - beat_t > 90u);
-        }
+    oct = (int8_t)set.oct;
+    base = (uint32_t)((int32_t)KEY0 + 12 * oct);
+    for (k = 0; k < NV; k++)                /* what sounds, on the keys of this octave */
+        if (voice[k].gate && voice[k].note >= base && voice[k].note < base + 27u)
+            lit |= 1u << (voice[k].note - base);
+    for (k = 0; k < 27u; k++)
+        fm1_led_key(KEY_LED(k), lit >> k & 1u);
+    fm1_led_key(BTN_OCT_DOWN, oct < 0);
+    fm1_led_key(BTN_OCT_UP, oct > 0);
+    fm1_led_key(BTN_GLO, page == 1u);
+    {
+        static uint32_t beat_seen, beat_t;   /* PLAY: lit while it runs, out for a moment on each beat */
+        if (clk_ui_beat != beat_seen) { beat_seen = clk_ui_beat; beat_t = fm1_ms; }
+        fm1_led_key(BTN_PLAY, clk_run && fm1_ms - beat_t > 90u);
+    }
 #if BOARD_SMK37
-        for (k = 0; k < 16u; k++) {             /* a pad glows lilac while its key sounds */
-            uint32_t w = k < 8u ? k + 8u : k - 8u, on = lit >> WHITE[w] & 1u;
-            padled_set(k, on ? 90 : 4, on ? 60 : 2, on ? 128 : 8);
-        }
-        padled_flush();                         /* (sends only what changed) */
+    for (k = 0; k < 16u; k++) {             /* a pad glows lilac while its key sounds */
+        uint32_t w = k < 8u ? k + 8u : k - 8u, on = lit >> WHITE[w] & 1u;
+        padled_set(k, on ? 90 : 4, on ? 60 : 2, on ? 128 : 8);
+    }
+    padled_flush();                         /* (sends only what changed) */
 #endif
 
-        idle_ok = 1;                            /* the drawing below may read MIDI meanwhile (LCD_IDLE) */
-        if (page != (page_drawn & 0xFFu) || page_drawn == ~0u) {
-            page_drawn = page;
-            if (page == 1u) draw_global();
-            else { lcd_fill(0, 82, 240, 130, C_BLACK); lit_drawn = note_drawn = midi_drawn = ~0u; }
-        }
-        if (page == 0u) {                       /* redraw only what changed */
-            if (lit != lit_drawn) { lit_drawn = lit; draw_keys(lit); }
-            if (last_note != note_drawn) { note_drawn = last_note; draw_note(); }
-            if ((st = midi_src | clock_bpm10() << 2 | (uint32_t)clk_ext() << 14 | clk_run << 15) != midi_drawn) {
-                midi_drawn = st; draw_midi(midi_src, clock_bpm10(), (uint32_t)clk_ext(), clk_run);
-            }
-        }
-        if ((st = (uint32_t)(oct + 2) | (uint32_t)set.ch << 4) != status_drawn) { status_drawn = st; draw_status(oct, set.ch); }
-        idle_ok = 0;
-
-        if (dirty && quiet() && !clk_run && fm1_ms - t_change > 2000u) {   /* 2 s after the change, silent and stopped (an
-                                                 * erase stalls the sound and the clock) */
-            set_check();
-            settings_save(&set, sizeof set);
-            dirty = 0;
+    idle_ok = 1;                            /* the drawing below may read MIDI meanwhile (LCD_IDLE) */
+    if (page != (page_drawn & 0xFFu) || page_drawn == ~0u) {
+        page_drawn = page;
+        if (page == 1u) draw_global();
+        else { lcd_fill(0, 82, 240, 130, C_BLACK); lit_drawn = note_drawn = midi_drawn = ~0u; }
+    }
+    if (page == 0u) {                       /* redraw only what changed */
+        if (lit != lit_drawn) { lit_drawn = lit; draw_keys(lit); }
+        if (last_note != note_drawn) { note_drawn = last_note; draw_note(); }
+        if ((st = midi_src | clock_bpm10() << 2 | (uint32_t)clk_ext() << 14 | clk_run << 15) != midi_drawn) {
+            midi_drawn = st; draw_midi(midi_src, clock_bpm10(), (uint32_t)clk_ext(), clk_run);
         }
     }
+    if ((st = (uint32_t)(oct + 2) | (uint32_t)set.ch << 4) != status_drawn) { status_drawn = st; draw_status(oct, set.ch); }
+    idle_ok = 0;
+
+    if (dirty && quiet() && !clk_run && fm1_ms - t_change > 2000u) {   /* 2 s after the change, silent and stopped (an
+                                             * erase stalls the sound and the clock) */
+        set_check();
+        settings_save(&set, sizeof set);
+        dirty = 0;
+    }
+}
+
+static void app_main(void)
+{
+    app_init();
+    for (;;)
+        app_step();
 }
